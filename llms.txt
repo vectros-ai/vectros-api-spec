@@ -88,8 +88,12 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
      required: without it the request is a `400` `SIZE_REQUIRED`), and optionally `indexMode` → get `uploadUrl`
    - `fileType` is any `type/subtype` media type (optional: inferred from the `fileName` extension when omitted). It does not
      decide extraction: text is extracted only from document formats (text, CSV, Markdown, JSON, YAML, HTML, XML, PDF, RTF, Office, OpenDocument,
-     EPUB, e-mail), detected from the file's content. Audio, video, images and archives (zip, rar) are stored but not read:
-     their `extraction.outcome` is `NOT_EXTRACTED`.
+     EPUB, e-mail), detected from the file's content. Audio, video, images and archives (zip, rar), and any file over
+     51,000,000 bytes, are stored but not read: their `extraction.outcome` is `NOT_EXTRACTED`. Over 51,000,000 bytes, a file
+     whose type (`fileType`, or inferred from the extension) is a document format or unrecognized is refused (`400`).
+   - Each upload is charged when the file arrives: 0.1 credit, plus 0.02 credit for every started 1,000,000 bytes after the
+     first, except a file stored without being read (over 51,000,000 bytes, or an image, audio or video file in a format
+     recognized from its content), which is 0.1 credit (an image of a public-media type pays the size price). `402` when the price does not fit within the remaining credit limit.
    - Step 2: HTTP PUT the raw file bytes directly to `uploadUrl`, sending every header in the response's `requiredHeaders`
      with its exact value (it includes the `Content-Type` the URL was signed for, which is stored with the file and served on
      download). The headers and the length are part of the URL's signature: a PUT without one, with another value, or with a
@@ -109,6 +113,16 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
    - In `HYBRID` mode the keyword leg matches phrases by default (`textMode: PHRASE`); for a long
      natural-language query set `textMode: OR` so the keyword leg scores, or `AND` to require every term.
    - For broad semantic-only queries, set `mode: SEMANTIC`.
+   - Location search: a record field of type `geo` is searched with a `$near` filter, for example `{"filters":
+     {"location": {"$near": {"lat": 47.6062, "lon": -122.3321, "radiusMeters": 5000}}}}`; each result carries
+     `distanceMeters`. In place of `lat` and `lon`, `$near` may name an `address` (with a `typeName`, on a `geo`
+     field of that type): it is looked up to a point, the response carries `resolvedNear`, and a lookup the app
+     context has not made recently costs 1 credit. Address search needs version 2 of the Geocoding waiver signed;
+     with only version 1 it answers `400` `GEOCODING_WAIVER_V2_REQUIRED`. A `geo` field can be filled from the
+     record's own address fields (`geocode: {"from": [...]}` on the field): each address not looked up recently costs 1 credit,
+     and the record's `geocodeStatus` reports the result per field. Geo is not on the Free plan, and an owner of
+     the account turns it on per tenant by signing the Geocoding waiver in the developer portal; until then a
+     schema that adds a `geo` field or a `geocode.from` source, and a `$near`, answer `400`.
 
 4. **Context Hydration for LLMs (CRITICAL):**
    - Search returns `chunkText` (the exact matched snippet) and `contextText`
@@ -131,9 +145,11 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
      root key, or the CLI's bootstrap credential). `specificityRank` is a required, account-unique integer position
      in your specificity order (breaks a tie when a caller holds two scope
      dimensions at once) — leave headroom (`10`, `20`, `30`, …) between values.
-     `entityBacked` defaults to `false` — a false/unregistered namespace
-     is a free-string scope value with no entities route, so set it `true` if you
-     want entities. Entity-backed values are then existence-checked on write.
+     `entityBacked` defaults to `false`: a namespace registered with
+     `entityBacked: false` holds free-string scope values and has no entities
+     route, so set it `true` if you want entities. Entity-backed values are then
+     existence-checked on write. A write that adds `scope:<namespace>` for a
+     namespace that is not registered in the app context is refused with a `400`.
    - **Placement:** a registration is TENANT-WIDE by default (its entities are
      shared by every app context, same as `org`/`client`). Pass `?contextId=<id>`
      on `POST /v1/namespaces` to make it CONTEXT-OWNED instead: its entities
@@ -157,7 +173,8 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
      DIFFERENT from the entity's own (a parent edge always crosses namespaces).
    - Filter lists with `?scope=<namespace>:<value>` (one per query; pair with
      `?userId=` for both dimensions). In search and the RAG `search` block, use
-     `"scope": "<namespace>:<value>"`.
+     `"scope": "<namespace>:<value>"`. To filter on several namespaces, or
+     several values of one namespace, use `scopeFilters` (up to 50 entries).
    - Bind a credential with `scope:<namespace>` keys in a token's
      `dataScope`/`identity` and in an access profile's `identityOverrides`
      (e.g. `{"dataScope":{"scope:org":["<id>", null]}}` — the `null` additively
@@ -177,9 +194,14 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
      Indexing can also terminate in FAILED: a failed resource carries an
      `indexFailure` object with a typed `code` (`SOURCE_UNAVAILABLE`,
      `TEXT_INDEX_FAILED`, `EMBEDDING_FAILED`, `INDEXING_FAILED`,
-     `VECTOR_LIMIT_EXCEEDED`, `INTERNAL`). When polling, treat FAILED as terminal —
+     `VECTOR_LIMIT_EXCEEDED`, `INTERNAL`, `INDEXING_TOO_LARGE`,
+     `INDEXING_DEADLINE_EXCEEDED`). When polling, treat FAILED as terminal —
      do not wait for INDEXED — and branch on `indexFailure.code`, not on message text.
      `SKIPPED` is terminal too: the item has no indexable text, so there is nothing to wait for.
+     Semantic and hybrid indexing take at most 1 MiB of text per item.
+     `INDEXING_DEADLINE_EXCEEDED` on a `HYBRID` item can leave it findable by
+     keyword search for a while, and `LOCATION_NOT_INDEXED` is reported on an
+     item that is otherwise `INDEXED`.
    - Register webhooks to receive `document.indexed`, `document.failed`,
      `record.indexed`, `record.failed` events. The envelope's `data` carries
      `userId` and `scopes` when present — the same ownership spelling as REST — and,
@@ -195,6 +217,15 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
      `purgeListsOnChange`, changes while it stays public. Like the other webhook
      events, it is sent only to a webhook you have subscribed to it. The payload
      carries ids and the event, never field values.
+   - Register `limit.reached` to learn when one of your concurrency limits refused a
+     request: one event per environment, limit and hour, from the hour's first refusal (if it
+     cannot be queued then, a later refusal that hour tries again). It goes to at most ten
+     of your subscribed webhooks, the ten oldest, while that set is unchanged; a webhook
+     created moments before can miss that hour's event.
+     `data` names the limit (`limitName`, as in `GET /v1/usage`'s `limits` section), its
+     value (`limit`), `limitType` (`concurrency`), the hour (`hourStart`) and `reachedAt`
+     (epoch seconds, when the refusal that queued it happened). It is not sent for the
+     webhook delivery limit itself.
    - Webhook payloads are signed with HMAC-SHA256. Verify the
      `X-Vectros-Signature` header (`sha256=<hex>`), computed over the literal
      string `<X-Vectros-Timestamp>.<body>` keyed by the hex-decoded secret.
@@ -215,6 +246,14 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
      still sees full-account totals. Two exceptions: `reads.calls.used`/`reads.dataOut.bytes`
      read `0` for a context-confined credential (metered per account, no per-context
      breakdown exists), and `credits.limit` always reflects your whole plan.
+   - `GET /v1/usage` also returns `limits`: each concurrency and rate limit in force now
+     (`value`, and `source`: `plan`, `override`, `planMaximum` or `platformMaximum`), and
+     `refusals`: how many requests each concurrency limit refused in the last 24 hours,
+     across both environments (absent for a context-confined credential, which also sees each
+     limit's `value` without its `source`: the counts are per environment). A `429` from the script-execution or run-start concurrency limit
+     names it in the body: `limitType` `concurrency`, `limitName` (the same name) and
+     `limit` (its value), with no `X-RateLimit-*` headers. A per-minute `429` from the API
+     carries `limitType` `rate` and `limit`, as `X-RateLimit-Limit` does.
    - `execution` reports trigger-script execution time and the surcharge it incurred
      (`executions`, `totalMillis`, `includedMillis`, `billableMillis`, `credits`,
      `creditsMilli`), with a matching `credits.breakdown.scriptExecution` category.
@@ -315,17 +354,17 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
   invitations are not erased.
 - `auditDisposition` governs version history. `retain-redacted` (the default) keeps prior versions
   with only the fields declared sensitive redacted, so personal data in other fields stays in
-  history. `purge` removes the version-history rows for `user`, `org` and `client` subjects, and the
-  larger audit payloads held in the retention-locked audit store for those rows (deleted
-  asynchronously, shortly after the request completes), and ignores your compliance-retention
-  setting. A subject in a custom namespace cannot be purged: the request is refused with `400`
-  before anything is erased, and `retain-redacted` is what you get.
+  history. `purge` removes the version-history rows for any subject type (`user` or an
+  entity-backed namespace), and the larger audit payloads held in the retention-locked audit store for those
+  rows (deleted asynchronously, shortly after the request completes), and ignores your
+  compliance-retention setting.
 - An erased subject can remain in recovery backups for a bounded window whose contractual ceiling
   is set out in the Business Associate Agreement. Our Business Associate Agreement requires that a
   restore re-applies pending erasures before the restored data serves production traffic; this is
   performed as a documented manual procedure.
 - Erasure is not tenant decommissioning, which is a separate confirm-gated cascade. The data
-  export routes (`/v1/admin/export`) are reserved and return 501.
+  export routes (`/v1/admin/export`) export a whole tenant or chosen contexts; a one-person export
+  (`scope: "subject"`) is not available yet and will be supported in a later release.
 
 ## Evaluating Vectros
 
