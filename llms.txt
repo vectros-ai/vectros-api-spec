@@ -241,7 +241,7 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
      when more results exist past this page. `totalResults` is an approximate
      matching-pool size, not a reliable paging signal; use `hasMore` instead.
    - A context-confined credential's `GET /v1/usage` sections (`credits`, `search`,
-     `documents`, `records`, `identity`, `inference`, `readAccess`, `execution`,
+     `documents`, `records`, `history`, `identity`, `inference`, `readAccess`, `execution`,
      `tenants`) narrow to that context alone — a root key or a cross-context credential
      still sees full-account totals. Two exceptions: `reads.calls.used`/`reads.dataOut.bytes`
      read `0` for a context-confined credential (metered per account, no per-context
@@ -256,10 +256,10 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
      carries `limitType` `rate` and `limit`, as `X-RateLimit-Limit` does.
    - `execution` reports trigger-script execution time and the surcharge it incurred
      (`executions`, `totalMillis`, `includedMillis`, `billableMillis`, `credits`,
-     `creditsMilli`), with a matching `credits.breakdown.scriptExecution` category.
-     `billableMillis` is `totalMillis`, plus a fixed per-execution baseline, less
-     `includedMillis` — the execution time the executions' own billable operations
-     included. Sub-credit remainders carry forward across the account for the period, so
+     `creditsMilli`, and the per-execution fee as `chargedExecutions`, `feeCredits` and
+     `feeCreditsMilli`), with a matching `credits.breakdown.scriptExecution` category.
+     `billableMillis` is `totalMillis` less `includedMillis`, the execution time the
+     executions' own billable operations included. Sub-credit remainders carry forward across the account for the period, so
      compare `execution.creditsMilli` against your account-wide figure rather than
      recomputing it from one context's `billableMillis`.
 
@@ -343,14 +343,18 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
   leaves the subject in place, and the request can be resubmitted (it is idempotent); a failure of the
   last step, removing the subject's own identity history after the identity is deleted, cannot be
   resubmitted, so contact Vectros support.
-- It deletes the records, documents, folders and schemas the subject solely owns. Rows shared with
+- While a request runs, a write that would leave data owned only by that subject is refused with `409` `SUBJECT_ERASURE_IN_PROGRESS`. A scoped key or token whose user is deleted or being erased is refused with `403` within three minutes.
+- It deletes the records, documents, folders and schemas the subject solely owns. A folder the subject
+  solely owns that still holds something the erasure does not delete is kept, keeps its name, and is
+  counted as `foldersKeptNotEmpty`; delete it with `DELETE /v1/folders/{id}` once it is empty. Rows shared with
   another owner are kept and counted as `sharedRowsSkipped` (for a `user`, any row that carries
-  another owner scope is kept). The response's certificate is a completion report: the contexts
-  swept, per-context counts of records, documents, folders and identity rows deleted,
-  `sharedRowsSkipped`, and `danglingReferences` (schema `reference` fields with a reverse index only,
-  counted before the sweep; a count of 0 does not prove nothing references the subject). Treat `sharedRowsSkipped` and the identity-row counts as approximate. The
-  certificate does not report schemas, access profiles, audit purge, the search index, S3 or
-  backups. Read-access log rows, scoped keys and
+  another owner scope is kept). The response's `certificate` member is the result summary, a completion
+  report: the contexts swept, per-context counts of records, documents, folders and identity rows deleted,
+  `sharedRowsSkipped`, `foldersKeptNotEmpty`, and `danglingReferences` (schema `reference` fields with a reverse index only,
+  counted before the sweep; a count of 0 does not prove nothing references the subject). Treat `sharedRowsSkipped` and the identity-row counts as approximate. Once the request completes, the response also carries `deletionCertificate`: identifiers, times and counts
+  only, never the erased content, with a `fingerprint` you can recompute to check that your copy is
+  unchanged. Keep that one as your evidence. The result summary does not report schemas, access profiles,
+  audit purge, the search index, S3 or backups. Read-access log rows, scoped keys and
   invitations are not erased.
 - `auditDisposition` governs version history. `retain-redacted` (the default) keeps prior versions
   with only the fields declared sensitive redacted, so personal data in other fields stays in
@@ -363,8 +367,8 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
   restore re-applies pending erasures before the restored data serves production traffic; this is
   performed as a documented manual procedure.
 - Erasure is not tenant decommissioning, which is a separate confirm-gated cascade. The data
-  export routes (`/v1/admin/export`) export a whole tenant or chosen contexts; a one-person export
-  (`scope: "subject"`) is not available yet and will be supported in a later release.
+  export routes (`/v1/admin/export`) export a whole tenant, chosen contexts, or one person's data
+  (`scope: "subject"`).
 
 ## Evaluating Vectros
 

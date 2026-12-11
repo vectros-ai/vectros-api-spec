@@ -2,7 +2,7 @@ openapi: 3.0.1
 info:
   title: Vectros API
   description: Hybrid search and semantic memory API. Ingest documents and structured records, search across all content with hybrid BM25 + semantic ranking, and manage users and identity entities.
-  version: "0.52.0"
+  version: "0.53.0"
   contact:
     name: Vectros Developer Support
     url: https://docs.vectros.ai
@@ -2087,6 +2087,47 @@ paths:
                 type: integer
       security:
         - BearerAuth: []
+  /v1/app-contexts/{contextId}/deletion-certificate:
+
+    get:
+      tags:
+      - Auth
+      summary: Get the deletion certificate of a deleted app context
+      description: "Returns the certificate issued when this app context's deletion\
+        \ completed: identifiers, times and counts only, with a fingerprint you can\
+        \ recompute. Available to your account's root key. A context id that was deleted\
+        \ and later re-created returns the certificate of its most recent completed\
+        \ deletion."
+      operationId: getAppContextDeletionCertificate
+      parameters:
+      - name: contextId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The deletion certificate, exactly as it was issued."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeletionCertificate"
+        "404":
+          description: No deletion certificate for this app context. A certificate
+            exists only once its deletion has completed.
+        "403":
+          description: Not authorized.
+        "402":
+          description: "Your account's monthly credit limit is reached and this month's reads or data transferred out are past your plan's free allowance (errorCode `SUBSCRIPTION_LIMIT_EXCEEDED`). The body also carries `meterId`, `limit` and `currentUsage`. Reads within the free allowance are always served."
+        "503":
+          description: "The platform is temporarily paused for maintenance, reads included (errorCode `WRITE_FROZEN`). Retry after the number of seconds in the `Retry-After` header."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              schema:
+                type: integer
+      security:
+        - BearerAuth: []
   /v1/app-contexts/{contextId}/roles/{roleId}/versions:
 
     get:
@@ -2414,10 +2455,25 @@ paths:
           description: "With `?upsert=true`: version conflict (errorCode `VERSION_CONFLICT`):\
             \ another write to the same document committed while this request was\
             \ being applied, so nothing was written. Re-read the document and retry.\
-            \ Also returned when the `expectedVersion` you sent no longer matches."
+            \ Also returned when the `expectedVersion` you sent no longer matches.\
+            \ Also returned (errorCode `SUBJECT_ERASURE_IN_PROGRESS`): This write\
+            \ was refused: the data it would leave belongs to a subject whose erasure\
+            \ is in progress in this context."
         "404":
           description: "With `?upsert=true`: the document was deleted while this request\
             \ was being applied, so it was not re-created."
+        "503":
+          description: "Writes are temporarily paused for platform maintenance (errorCode\
+            \ `WRITE_FROZEN`), and nothing was changed. Retry after the number of\
+            \ seconds in the `Retry-After` header. Also returned when the erasure\
+            \ status cannot be read: The service is temporarily unavailable. Retry\
+            \ the request."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
         "429":
           description: You have exceeded the per-minute request limit for your account. Read the `Retry-After` response header for the number of seconds to wait before retrying, and the `X-RateLimit-Limit` header for your limit. See the rate limits guide for the per-plan limits and recommended backoff.
           headers:
@@ -2435,13 +2491,6 @@ paths:
                 type: integer
         "402":
           description: "A limit of your subscription was reached (errorCode `SUBSCRIPTION_LIMIT_EXCEEDED`), for example your account's monthly credit limit or a usage cap your app context sets per user. For the credit limit or a per-user cap the body also carries `meterId`, `limit` and `currentUsage`."
-        "503":
-          description: "Writes are temporarily paused for platform maintenance (errorCode `WRITE_FROZEN`), and nothing was changed. Retry after the number of seconds in the `Retry-After` header."
-          headers:
-            Retry-After:
-              description: Seconds to wait before retrying.
-              schema:
-                type: integer
       security:
         - BearerAuth: []
   /v1/documents/{id}:
@@ -2551,7 +2600,21 @@ paths:
             \ commits while this request is being applied (even without `expectedVersion`).\
             \ Re-read and retry. Also (errorCode `PUBLIC_MEDIA_TYPE_CHANGE_NOT_ALLOWED`)\
             \ when `schemaId` would move the document into or out of a public-media\
-            \ type."
+            \ type. Also returned (errorCode `SUBJECT_ERASURE_IN_PROGRESS`): This\
+            \ write was refused: the data it would leave belongs to a subject whose\
+            \ erasure is in progress in this context."
+        "503":
+          description: "Writes are temporarily paused for platform maintenance (errorCode\
+            \ `WRITE_FROZEN`), and nothing was changed. Retry after the number of\
+            \ seconds in the `Retry-After` header. Also returned when the erasure\
+            \ status cannot be read: The service is temporarily unavailable. Retry\
+            \ the request."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
         "429":
           description: You have exceeded the per-minute request limit for your account. Read the `Retry-After` response header for the number of seconds to wait before retrying, and the `X-RateLimit-Limit` header for your limit. See the rate limits guide for the per-plan limits and recommended backoff.
           headers:
@@ -2569,13 +2632,6 @@ paths:
                 type: integer
         "402":
           description: "A limit of your subscription was reached (errorCode `SUBSCRIPTION_LIMIT_EXCEEDED`), for example your account's monthly credit limit or a usage cap your app context sets per user. For the credit limit or a per-user cap the body also carries `meterId`, `limit` and `currentUsage`."
-        "503":
-          description: "Writes are temporarily paused for platform maintenance (errorCode `WRITE_FROZEN`), and nothing was changed. Retry after the number of seconds in the `Retry-After` header."
-          headers:
-            Retry-After:
-              description: Seconds to wait before retrying.
-              schema:
-                type: integer
       security:
         - BearerAuth: []
     delete:
@@ -2693,7 +2749,22 @@ paths:
             \ and also when another write to the same document commits while this\
             \ request is being applied (even without `expectedVersion`). Re-read and\
             \ retry. Also (errorCode `PUBLIC_MEDIA_TYPE_CHANGE_NOT_ALLOWED`) when\
-            \ `schemaId` would move the document into or out of a public-media type."
+            \ `schemaId` would move the document into or out of a public-media type.\
+            \ Also returned (errorCode `SUBJECT_ERASURE_IN_PROGRESS`): This write\
+            \ was refused: the data it would leave belongs to a subject whose erasure\
+            \ is in progress in this context."
+        "503":
+          description: "Writes are temporarily paused for platform maintenance (errorCode\
+            \ `WRITE_FROZEN`), and nothing was changed. Retry after the number of\
+            \ seconds in the `Retry-After` header. Also returned when the erasure\
+            \ status cannot be read: The service is temporarily unavailable. Retry\
+            \ the request."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
         "429":
           description: You have exceeded the per-minute request limit for your account. Read the `Retry-After` response header for the number of seconds to wait before retrying, and the `X-RateLimit-Limit` header for your limit. See the rate limits guide for the per-plan limits and recommended backoff.
           headers:
@@ -2711,13 +2782,6 @@ paths:
                 type: integer
         "402":
           description: "A limit of your subscription was reached (errorCode `SUBSCRIPTION_LIMIT_EXCEEDED`), for example your account's monthly credit limit or a usage cap your app context sets per user. For the credit limit or a per-user cap the body also carries `meterId`, `limit` and `currentUsage`."
-        "503":
-          description: "Writes are temporarily paused for platform maintenance (errorCode `WRITE_FROZEN`), and nothing was changed. Retry after the number of seconds in the `Retry-After` header."
-          headers:
-            Retry-After:
-              description: Seconds to wait before retrying.
-              schema:
-                type: integer
       security:
         - BearerAuth: []
   /v1/documents/lookup:
@@ -2939,9 +3003,10 @@ paths:
     get:
       tags:
       - Documents
-      summary: Get a presigned download URL for a file-backed document
-      description: "Returns a short-lived presigned S3 GET URL for the original uploaded\
-        \ file. Only available for file-backed documents (created via POST /v1/documents/upload);\
+      summary: Get a signed download link for a file-backed document
+      description: "Returns a short-lived signed link to the original uploaded file.\
+        \ Each fetch of the link counts the bytes it serves toward your data-out usage.\
+        \ Only available for file-backed documents (created via POST /v1/documents/upload);\
         \ text-only documents return 400. For a document of a type with `fileProfile:\
         \ PUBLIC_MEDIA`, the link is to a private copy of the processed image, whether\
         \ or not the image is public. For an image, the uploaded file is deleted once\
@@ -2960,7 +3025,7 @@ paths:
           type: string
       responses:
         "200":
-          description: A presigned download URL for the file.
+          description: Signed download link for a file-backed document.
           content:
             application/json:
               schema:
@@ -3271,7 +3336,14 @@ paths:
             \ enabled in this environment, for a document of a public-media type.\
             \ Also answered when writes are temporarily paused for platform maintenance\
             \ (errorCode `WRITE_FROZEN`), and nothing was changed; retry after the\
-            \ `Retry-After` header."
+            \ `Retry-After` header. Also returned when the erasure status cannot be\
+            \ read: The service is temporarily unavailable. Retry the request."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
         "403":
           description: "Your API key or token lacks the required scope: `documents:c`\
             \ to create a new document, or `documents:u` to re-upload over (or `?upsert`\
@@ -3288,7 +3360,10 @@ paths:
             \ `PUBLIC_MEDIA_IMMUTABLE` when the same `externalId` names a document\
             \ whose upload has already arrived. While that upload is still pending,\
             \ the same request returns a new upload URL for the same file, provided\
-            \ it sends the same `fileType` (another type is also `PUBLIC_MEDIA_IMMUTABLE`)."
+            \ it sends the same `fileType` (another type is also `PUBLIC_MEDIA_IMMUTABLE`).\
+            \ Also returned (errorCode `SUBJECT_ERASURE_IN_PROGRESS`): This write\
+            \ was refused: the data it would leave belongs to a subject whose erasure\
+            \ is in progress in this context."
         "429":
           description: You have exceeded the per-minute request limit for your account. Read the `Retry-After` response header for the number of seconds to wait before retrying, and the `X-RateLimit-Limit` header for your limit. See the rate limits guide for the per-plan limits and recommended backoff.
           headers:
@@ -3918,8 +3993,8 @@ paths:
         \ rows when all contexts are covered. Rows co-owned with another owner scope\
         \ or principal are kept; read-access log entries are not erased. The request\
         \ is asynchronous: it returns 202 with a `requestId`; poll `GET /v1/erasure-requests/{id}`\
-        \ until the job completes to obtain the completion certificate. Requires a\
-        \ root API key — a scoped credential is rejected with 403."
+        \ until the job completes to obtain the result summary. Requires a root API\
+        \ key — a scoped credential is rejected with 403."
       operationId: createErasureRequest
       requestBody:
         content:
@@ -3930,7 +4005,7 @@ paths:
       responses:
         "202":
           description: Erasure request accepted. The body carries the request id and
-            initial status; poll the GET endpoint for the certificate.
+            initial status; poll the GET endpoint for the result summary.
           content:
             application/json:
               schema:
@@ -3972,12 +4047,12 @@ paths:
     get:
       tags:
       - Compliance
-      summary: Get the status and certificate of an erasure request
+      summary: Get the status and result summary of an erasure request
       description: "Polls an erasure request by id. While the job is still running\
         \ this returns its status only; once it completes, the response also includes\
-        \ the completion certificate (which contexts were swept, per-context deletion\
-        \ counts, whether the identity was kept, and reports of dangling references\
-        \ and shared rows left intact). Requires a root API key."
+        \ the result summary (which contexts were swept, per-context deletion counts,\
+        \ whether the identity was kept, and reports of dangling references and shared\
+        \ rows left intact). Requires a root API key."
       operationId: getErasureRequest
       parameters:
       - name: id
@@ -3990,8 +4065,8 @@ paths:
         example: er_550e8400e29b41d4a716446655440000
       responses:
         "200":
-          description: "The current status of the erasure request, plus the completion\
-            \ certificate once it has finished."
+          description: "The current status of the erasure request, plus the result\
+            \ summary once it has finished."
           content:
             application/json:
               schema:
@@ -4029,13 +4104,18 @@ paths:
         \ is recorded in the read-access log. Poll `GET /v1/admin/export/{id}` for\
         \ the result. An export is not a point-in-time copy: rows written while it\
         \ runs may or may not be in it. Exports are charged by size when they complete,\
-        \ and their downloads as data-out when the first download links are issued.\
-        \ One export runs at a time in each environment, with a daily number of exports\
-        \ for each environment and a size limit set by your plan; an export still\
-        \ running 2 days after it was accepted fails. A single subject's export (`scope:\
-        \ subject`) is not available yet and will be supported in a later release;\
-        \ until then it answers 501. Requires a root API key; a scoped credential\
-        \ is rejected with 403."
+        \ and each download of a volume or the manifest as data-out, by the bytes\
+        \ it served. One tenant or context export runs at a time in each environment,\
+        \ and one subject export at a time per person; each kind has its own daily\
+        \ number for each environment, and every export a size limit, set by your\
+        \ plan; an export still running 2 days after it was accepted fails. With `scope:\
+        \ subject` it exports one person's data: every record, document and folder\
+        \ whose `userId` or `scopes` name the person, including rows they share with\
+        \ others, in every context or the ones you list, plus their identity row,\
+        \ a user's access profiles, and the ids of the rows that reference them. Configuration\
+        \ is not in a subject export. A person named only inside a field's value,\
+        \ not in `userId` or `scopes`, is not found. Requires a root API key; a scoped\
+        \ credential is rejected with 403."
       operationId: createExport
       requestBody:
         content:
@@ -4054,19 +4134,21 @@ paths:
           description: "The request is invalid: an unknown context in `contextScope`,\
             \ an empty `contextScope` or one of more than 100 contexts, an unsupported\
             \ `format` or `scope`, `subjectType`, `subjectId` or `externalId` without\
+            \ `scope: subject`, an unknown subject or a missing `subjectType` with\
             \ `scope: subject`, a malformed body, or `includeAuditHistory: true` (`errorCode:\
             \ audit_history_not_supported`)."
         "403":
           description: "Not authorized: this operation requires a root API key, or\
             \ the account is suspended (`errorCode: ACCOUNT_SUSPENDED`)."
         "409":
-          description: "Another export of this environment is still running (`errorCode:\
-            \ export_already_running`)."
+          description: "Another export of this environment, or for a subject export\
+            \ another export of the same person, is still running (`errorCode: export_already_running`)."
         "429":
-          description: "The environment has used its daily number of exports (`errorCode:\
-            \ export_daily_limit`; sent without `Retry-After`: the count covers the\
-            \ last 24 hours), or a rate limit (`Retry-After` is sent only for a rate\
-            \ limit)."
+          description: "The environment has used its daily number of exports, or of\
+            \ subject exports (`errorCode: export_daily_limit`; sent without `Retry-After`:\
+            \ the count covers the last 24 hours, or the UTC day for a subject export),\
+            \ too many of its subject exports are running (`errorCode: export_concurrency_limit`),\
+            \ or a rate limit (`Retry-After` is sent only for a rate limit)."
           headers:
             X-RateLimit-Remaining:
               description: Always 0. Sent only when the burst limit is reached.
@@ -4085,9 +4167,6 @@ paths:
               style: simple
               schema:
                 type: integer
-        "501":
-          description: "`scope: subject` is not available yet; it will be supported\
-            \ in a later release."
         "503":
           description: "Writes are temporarily paused for platform maintenance (errorCode\
             \ `WRITE_FROZEN`), and nothing was changed; retry after the number of\
@@ -4302,10 +4381,25 @@ paths:
           description: "With `?upsert=true`: version conflict (errorCode `VERSION_CONFLICT`):\
             \ another write to the same folder committed while this request was being\
             \ applied, so nothing was written. Re-read the folder and retry. Also\
-            \ returned when the `expectedVersion` you sent no longer matches."
+            \ returned when the `expectedVersion` you sent no longer matches. Also\
+            \ returned (errorCode `SUBJECT_ERASURE_IN_PROGRESS`): This write was refused:\
+            \ the data it would leave belongs to a subject whose erasure is in progress\
+            \ in this context."
         "404":
           description: "With `?upsert=true`: the folder was deleted while this request\
             \ was being applied, so it was not re-created."
+        "503":
+          description: "Writes are temporarily paused for platform maintenance (errorCode\
+            \ `WRITE_FROZEN`), and nothing was changed. Retry after the number of\
+            \ seconds in the `Retry-After` header. Also returned when the erasure\
+            \ status cannot be read: The service is temporarily unavailable. Retry\
+            \ the request."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
         "429":
           description: You have exceeded the per-minute request limit for your account. Read the `Retry-After` response header for the number of seconds to wait before retrying, and the `X-RateLimit-Limit` header for your limit. See the rate limits guide for the per-plan limits and recommended backoff.
           headers:
@@ -4323,13 +4417,6 @@ paths:
                 type: integer
         "402":
           description: "A limit of your subscription was reached (errorCode `SUBSCRIPTION_LIMIT_EXCEEDED`), for example your account's monthly credit limit or a usage cap your app context sets per user. For the credit limit or a per-user cap the body also carries `meterId`, `limit` and `currentUsage`."
-        "503":
-          description: "Writes are temporarily paused for platform maintenance (errorCode `WRITE_FROZEN`), and nothing was changed. Retry after the number of seconds in the `Retry-After` header."
-          headers:
-            Retry-After:
-              description: Seconds to wait before retrying.
-              schema:
-                type: integer
       security:
         - BearerAuth: []
   /v1/folders/{id}:
@@ -4411,7 +4498,21 @@ paths:
           description: "Version conflict (errorCode `VERSION_CONFLICT`): another write\
             \ to the same folder committed while this request was being applied, so\
             \ nothing was written. Returned with or without `expectedVersion`. Re-read\
-            \ the folder and retry."
+            \ the folder and retry. Also returned (errorCode `SUBJECT_ERASURE_IN_PROGRESS`):\
+            \ This write was refused: the data it would leave belongs to a subject\
+            \ whose erasure is in progress in this context."
+        "503":
+          description: "Writes are temporarily paused for platform maintenance (errorCode\
+            \ `WRITE_FROZEN`), and nothing was changed. Retry after the number of\
+            \ seconds in the `Retry-After` header. Also returned when the erasure\
+            \ status cannot be read: The service is temporarily unavailable. Retry\
+            \ the request."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
         "429":
           description: You have exceeded the per-minute request limit for your account. Read the `Retry-After` response header for the number of seconds to wait before retrying, and the `X-RateLimit-Limit` header for your limit. See the rate limits guide for the per-plan limits and recommended backoff.
           headers:
@@ -4429,13 +4530,6 @@ paths:
                 type: integer
         "402":
           description: "A limit of your subscription was reached (errorCode `SUBSCRIPTION_LIMIT_EXCEEDED`), for example your account's monthly credit limit or a usage cap your app context sets per user. For the credit limit or a per-user cap the body also carries `meterId`, `limit` and `currentUsage`."
-        "503":
-          description: "Writes are temporarily paused for platform maintenance (errorCode `WRITE_FROZEN`), and nothing was changed. Retry after the number of seconds in the `Retry-After` header."
-          headers:
-            Retry-After:
-              description: Seconds to wait before retrying.
-              schema:
-                type: integer
       security:
         - BearerAuth: []
     delete:
@@ -4549,7 +4643,21 @@ paths:
             \ you supplied. Re-read the folder and retry. Returned when the supplied\
             \ `expectedVersion` no longer matches, and also when another write to\
             \ the same folder commits while this request is being applied (even without\
-            \ `expectedVersion`). Re-read and retry."
+            \ `expectedVersion`). Re-read and retry. Also returned (errorCode `SUBJECT_ERASURE_IN_PROGRESS`):\
+            \ This write was refused: the data it would leave belongs to a subject\
+            \ whose erasure is in progress in this context."
+        "503":
+          description: "Writes are temporarily paused for platform maintenance (errorCode\
+            \ `WRITE_FROZEN`), and nothing was changed. Retry after the number of\
+            \ seconds in the `Retry-After` header. Also returned when the erasure\
+            \ status cannot be read: The service is temporarily unavailable. Retry\
+            \ the request."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
         "429":
           description: You have exceeded the per-minute request limit for your account. Read the `Retry-After` response header for the number of seconds to wait before retrying, and the `X-RateLimit-Limit` header for your limit. See the rate limits guide for the per-plan limits and recommended backoff.
           headers:
@@ -4567,13 +4675,6 @@ paths:
                 type: integer
         "402":
           description: "A limit of your subscription was reached (errorCode `SUBSCRIPTION_LIMIT_EXCEEDED`), for example your account's monthly credit limit or a usage cap your app context sets per user. For the credit limit or a per-user cap the body also carries `meterId`, `limit` and `currentUsage`."
-        "503":
-          description: "Writes are temporarily paused for platform maintenance (errorCode `WRITE_FROZEN`), and nothing was changed. Retry after the number of seconds in the `Retry-After` header."
-          headers:
-            Retry-After:
-              description: Seconds to wait before retrying.
-              schema:
-                type: integer
       security:
         - BearerAuth: []
   /v1/folders/{id}/versions:
@@ -4724,7 +4825,13 @@ paths:
           description: "Malformed request, an unrecognized `status` value, a `selfSignupPolicies`\
             \ entry targeting an elevated role, a `subClaim` change requested on an\
             \ issuer that already has bound users, or a trust-anchor / `contextId`\
-            \ field supplied with a value that differs from the current registration."
+            \ field supplied with a value that differs from the current registration,\
+            \ setting `restrictedToDomain` to a domain the (issuer, audience) pair\
+            \ is already registered for; re-activating a domain-restricted issuer\
+            \ whose domain is no longer VERIFIED; or setting `restrictedToDomain`,\
+            \ or re-activating a domain-restricted issuer, while another account holds\
+            \ an active registration of the pair without `restrictedToDomain` that\
+            \ was approved, or verified on 0.53.0 or later."
         "403":
           description: Root API key or provisioning capability required.
         "404":
@@ -4939,7 +5046,9 @@ paths:
         "400":
           description: "Malformed request, invalid issuerId/contextId format, unknown\
             \ contextId, the (issuer, audience) pair is already registered at the\
-            \ same restrictedToDomain (a domain-scoped registration only), restrictedToDomain\
+            \ same restrictedToDomain (a domain-scoped registration only), or another\
+            \ account holds an active registration of it without `restrictedToDomain`\
+            \ that was approved, or verified on 0.53.0 or later, restrictedToDomain\
             \ names a domain that is not a VERIFIED domain for your account, the named\
             \ contextId already has a different active issuer, issuerId collides with\
             \ a registration owned by a different app context you do not administer,\
@@ -5223,11 +5332,19 @@ paths:
       tags:
       - Identity
       summary: Update a scope namespace
-      description: "Updates the mutable fields (`entityBacked`, `defaultSchemaId`,\
-        \ `specificityRank`) of a registered namespace. The namespace name and its\
-        \ `contextId` (which row is selected) are both immutable. Requires a root\
-        \ API key. `org` and `client` are updatable like any other namespace — there\
-        \ is no reserved-built-in exception."
+      description: "Updates the mutable fields of a registered namespace: `entityBacked`,\
+        \ `defaultSchemaId`, `specificityRank`, and its membership declaration (`membershipRecordType`,\
+        \ `membershipTargetField`, `membershipContextId`, `membershipLevelField`,\
+        \ `membershipLevels`). A field absent from the request is left unchanged.\
+        \ Validation runs on the resulting declaration, so a request that supplies\
+        \ only `membershipLevels` is accepted when the registration already declares\
+        \ the other membership fields, and one that would leave `membershipRecordType`\
+        \ or `membershipTargetField` set without the other, or, on a tenant-wide namespace,\
+        \ any of `membershipRecordType`, `membershipTargetField` and `membershipContextId`\
+        \ set without all three, is refused. The namespace name and its `contextId`\
+        \ (which row is selected) are both immutable. Requires a root API key. `org`\
+        \ and `client` are updatable like any other namespace — there is no reserved-built-in\
+        \ exception."
       operationId: updateNamespace
       parameters:
       - name: namespace
@@ -5632,10 +5749,12 @@ paths:
         \ browser and server keys counted together. To replace a key without a gap,\
         \ the context must hold only one active key: issue the new key, move your\
         \ pages to it, then revoke the old one. If it already holds two, revoke the\
-        \ one you are replacing first; pages using it stop working until you issue\
-        \ its replacement. Send an `Idempotency-Key` header to retry safely: a retry\
-        \ returns the key the first request issued, with the same server secret for\
-        \ a server key. Requires the `public-keys:c` scope."
+        \ older key first: revoking a key also revokes every older key of the app\
+        \ context, so revoking the newer one revokes both. Pages using a revoked key\
+        \ stop working until you issue its replacement. Send an `Idempotency-Key`\
+        \ header to retry safely: a retry returns the key the first request issued,\
+        \ with the same server secret for a server key. Requires the `public-keys:c`\
+        \ scope."
       operationId: createPublicAppKey
       parameters:
       - name: Idempotency-Key
@@ -6195,10 +6314,25 @@ paths:
             \ returned when the `expectedVersion` you sent no longer matches. Without\
             \ `?upsert=true`, also returned when another write changed something this\
             \ create depends on at the same moment (for example, took an image it\
-            \ sets); nothing was written. Retry the request."
+            \ sets); nothing was written. Retry the request. Also returned (errorCode\
+            \ `SUBJECT_ERASURE_IN_PROGRESS`): This write was refused: the data it\
+            \ would leave belongs to a subject whose erasure is in progress in this\
+            \ context."
         "404":
           description: "With `?upsert=true`: the record was deleted while this request\
             \ was being applied, so it was not re-created."
+        "503":
+          description: "Writes are temporarily paused for platform maintenance (errorCode\
+            \ `WRITE_FROZEN`), and nothing was changed. Retry after the number of\
+            \ seconds in the `Retry-After` header. Also returned when the erasure\
+            \ status cannot be read: The service is temporarily unavailable. Retry\
+            \ the request."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
         "429":
           description: You have exceeded the per-minute request limit for your account. Read the `Retry-After` response header for the number of seconds to wait before retrying, and the `X-RateLimit-Limit` header for your limit. See the rate limits guide for the per-plan limits and recommended backoff.
           headers:
@@ -6216,13 +6350,6 @@ paths:
                 type: integer
         "402":
           description: "A limit of your subscription was reached (errorCode `SUBSCRIPTION_LIMIT_EXCEEDED`), for example your account's monthly credit limit or a usage cap your app context sets per user. For the credit limit or a per-user cap the body also carries `meterId`, `limit` and `currentUsage`."
-        "503":
-          description: "Writes are temporarily paused for platform maintenance (errorCode `WRITE_FROZEN`), and nothing was changed. Retry after the number of seconds in the `Retry-After` header."
-          headers:
-            Retry-After:
-              description: Seconds to wait before retrying.
-              schema:
-                type: integer
       security:
         - BearerAuth: []
   /v1/records/{id}:
@@ -6363,7 +6490,22 @@ paths:
             \ you last read it (optimistic concurrency). Re-read the record and retry.\
             \ Returned when the supplied `expectedVersion` no longer matches, and\
             \ also when another write to the same record commits while this request\
-            \ is being applied (even without `expectedVersion`). Re-read and retry."
+            \ is being applied (even without `expectedVersion`). Re-read and retry.\
+            \ Also returned (errorCode `SUBJECT_ERASURE_IN_PROGRESS`): This write\
+            \ was refused: the data it would leave belongs to a subject whose erasure\
+            \ is in progress in this context."
+        "503":
+          description: "Writes are temporarily paused for platform maintenance (errorCode\
+            \ `WRITE_FROZEN`), and nothing was changed. Retry after the number of\
+            \ seconds in the `Retry-After` header. Also returned when the erasure\
+            \ status cannot be read: The service is temporarily unavailable. Retry\
+            \ the request."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
         "429":
           description: You have exceeded the per-minute request limit for your account. Read the `Retry-After` response header for the number of seconds to wait before retrying, and the `X-RateLimit-Limit` header for your limit. See the rate limits guide for the per-plan limits and recommended backoff.
           headers:
@@ -6381,13 +6523,6 @@ paths:
                 type: integer
         "402":
           description: "A limit of your subscription was reached (errorCode `SUBSCRIPTION_LIMIT_EXCEEDED`), for example your account's monthly credit limit or a usage cap your app context sets per user. For the credit limit or a per-user cap the body also carries `meterId`, `limit` and `currentUsage`."
-        "503":
-          description: "Writes are temporarily paused for platform maintenance (errorCode `WRITE_FROZEN`), and nothing was changed. Retry after the number of seconds in the `Retry-After` header."
-          headers:
-            Retry-After:
-              description: Seconds to wait before retrying.
-              schema:
-                type: integer
       security:
         - BearerAuth: []
     delete:
@@ -6519,7 +6654,21 @@ paths:
             \ you supplied. Re-read and retry. Returned when the supplied `expectedVersion`\
             \ no longer matches, and also when another write to the same record commits\
             \ while this request is being applied (even without `expectedVersion`).\
-            \ Re-read and retry."
+            \ Re-read and retry. Also returned (errorCode `SUBJECT_ERASURE_IN_PROGRESS`):\
+            \ This write was refused: the data it would leave belongs to a subject\
+            \ whose erasure is in progress in this context."
+        "503":
+          description: "Writes are temporarily paused for platform maintenance (errorCode\
+            \ `WRITE_FROZEN`), and nothing was changed. Retry after the number of\
+            \ seconds in the `Retry-After` header. Also returned when the erasure\
+            \ status cannot be read: The service is temporarily unavailable. Retry\
+            \ the request."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
         "429":
           description: You have exceeded the per-minute request limit for your account. Read the `Retry-After` response header for the number of seconds to wait before retrying, and the `X-RateLimit-Limit` header for your limit. See the rate limits guide for the per-plan limits and recommended backoff.
           headers:
@@ -6537,13 +6686,6 @@ paths:
                 type: integer
         "402":
           description: "A limit of your subscription was reached (errorCode `SUBSCRIPTION_LIMIT_EXCEEDED`), for example your account's monthly credit limit or a usage cap your app context sets per user. For the credit limit or a per-user cap the body also carries `meterId`, `limit` and `currentUsage`."
-        "503":
-          description: "Writes are temporarily paused for platform maintenance (errorCode `WRITE_FROZEN`), and nothing was changed. Retry after the number of seconds in the `Retry-After` header."
-          headers:
-            Retry-After:
-              description: Seconds to wait before retrying.
-              schema:
-                type: integer
       security:
         - BearerAuth: []
   /v1/records/lookup:
@@ -7001,30 +7143,32 @@ paths:
       summary: "Add to a number field, within a limit"
       description: "Keep a counter on its own lean record type: `indexMode` `NONE`,\
         \ small, the counted field `inline: true`, no `rangeEnabled`/`allowOverflow`\
-        \ lookups. On a searchable type every increment re-indexes the record (and\
-        \ may embed it again), and lookups that copy the record are each updated too:\
-        \ that cost is accepted by whoever keeps a counter there. Adds `by` to one\
-        \ `number` field of a record as a single database operation, so concurrent\
-        \ requests never overwrite each other's change: each one is applied to the\
-        \ value as it is at that moment, with no version to match. Under heavy contention\
-        \ a request can still be answered `409` without an error code; retry it. Send\
-        \ an `Idempotency-Key` to make a retry safe: retry a `5xx` or a lost response\
-        \ with the same key and it is not added again (short of a fault in the platform's\
-        \ own key store right after the increment). The result must stay within plus\
-        \ or minus 9007199254740991. Optional limits in `where` are checked against\
-        \ the NEW value in the same operation; if one does not hold, nothing changes\
-        \ and the request is refused with `INCREMENT_CONDITION_NOT_MET`. The field's\
-        \ own schema `validation.min`/`max` always apply too. A field with no value\
-        \ counts as 0. The record's `version` and update time change as for any update,\
-        \ and it records a version-history entry and fires the type's update triggers.\
-        \ On a type whose `indexMode` is not `NONE` it re-indexes the record for search\
-        \ (and may embed it again), as any write does; keep a busy counter on a type\
-        \ with `indexMode` `NONE`. Allowed only for a `number` field that is not sensitive,\
-        \ searchable or filterable, not a lookup field or a lookup's `sortBy`, not\
-        \ an address source of a `geo` field and not copied into a public view (otherwise\
-        \ `400` `INCREMENT_FIELD_NOT_ELIGIBLE`). A lookup that keeps a copy of the\
-        \ record (`rangeEnabled`, `allowOverflow`) is updated in the same operation.\
-        \ When the record's payload is stored externally (under storageProfile STANDARD,\
+        \ lookups. On a searchable type an increment does not re-index the record,\
+        \ because the counted field cannot be searchable or filterable, except once,\
+        \ on the first increment after the type's schema changes. Lookups that copy\
+        \ the record are each updated too; whoever keeps a counter there accepts that\
+        \ cost. Adds `by` to one `number` field of a record as a single database operation,\
+        \ so concurrent requests never overwrite each other's change: each one is\
+        \ applied to the value as it is at that moment, with no version to match.\
+        \ Under heavy contention a request can still be answered `409` without an\
+        \ error code; retry it. Send an `Idempotency-Key` to make a retry safe: retry\
+        \ a `5xx` or a lost response with the same key and it is not added again (short\
+        \ of a fault in the platform's own key store right after the increment). The\
+        \ result must stay within plus or minus 9007199254740991. Optional limits\
+        \ in `where` are checked against the NEW value in the same operation; if one\
+        \ does not hold, nothing changes and the request is refused with `INCREMENT_CONDITION_NOT_MET`.\
+        \ The field's own schema `validation.min`/`max` always apply too. A field\
+        \ with no value counts as 0. The record's `version` and update time change\
+        \ as for any update, and it records a version-history entry and fires the\
+        \ type's update triggers. On a type whose `indexMode` is not `NONE` it re-indexes\
+        \ the record for search (and may embed it again) only on the first increment\
+        \ after the type's schema changes; keep a busy counter on a type with `indexMode`\
+        \ `NONE`. Allowed only for a `number` field that is not sensitive, searchable\
+        \ or filterable, not a lookup field or a lookup's `sortBy`, not an address\
+        \ source of a `geo` field and not copied into a public view (otherwise `400`\
+        \ `INCREMENT_FIELD_NOT_ELIGIBLE`). A lookup that keeps a copy of the record\
+        \ (`rangeEnabled`, `allowOverflow`) is updated in the same operation. When\
+        \ the record's payload is stored externally (under storageProfile STANDARD,\
         \ at 4096 bytes or more: see `payloadExternalized` on the record), only a\
         \ field declared `inline: true` can be incremented; any other is `400` `INCREMENT_PAYLOAD_EXTERNALIZED`.\
         \ Requires the `records:u:<type>` scope, with ownership checked as for updating\
@@ -7761,13 +7905,24 @@ paths:
             \ force (errorCode `PUBLIC_ACCESS_ACCEPTANCE_REQUIRED`, with `waiverType`).\
             \ Also (errorCode `PUBLIC_MEDIA_PROFILE_LOCKED`), with `?upsert=true`,\
             \ when the reconcile would add `fileProfile` to a schema that already\
-            \ has documents, or when that could not be verified."
+            \ has documents, or when that could not be verified. Also returned (errorCode\
+            \ `SUBJECT_ERASURE_IN_PROGRESS`): This write was refused: the data it\
+            \ would leave belongs to a subject whose erasure is in progress in this\
+            \ context."
         "503":
           description: "The tenant's public-access state could not be read, so a write\
             \ that would make more data public was refused rather than guessed (errorCode\
             \ `PUBLIC_ACCESS_UNAVAILABLE`). Retry. Also answered when writes are temporarily\
             \ paused for platform maintenance (errorCode `WRITE_FROZEN`), and nothing\
-            \ was changed; retry after the `Retry-After` header."
+            \ was changed; retry after the `Retry-After` header. Also returned when\
+            \ the erasure status cannot be read: The service is temporarily unavailable.\
+            \ Retry the request."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
         "404":
           description: "With `?upsert=true`: the schema was deleted while this request\
             \ was being applied, so it was not re-created."
@@ -7914,13 +8069,23 @@ paths:
             \ force (errorCode `PUBLIC_ACCESS_ACCEPTANCE_REQUIRED`, with `waiverType`).\
             \ Also returned (errorCode `PUBLIC_MEDIA_PROFILE_LOCKED`) when the update\
             \ would add `fileProfile` to a schema that already has documents, or when\
-            \ that could not be verified."
+            \ that could not be verified. Also returned (errorCode `SUBJECT_ERASURE_IN_PROGRESS`):\
+            \ This write was refused: the data it would leave belongs to a subject\
+            \ whose erasure is in progress in this context."
         "503":
           description: "The tenant's public-access state could not be read, so a write\
             \ that would make more data public was refused rather than guessed (errorCode\
             \ `PUBLIC_ACCESS_UNAVAILABLE`). Retry. Also answered when writes are temporarily\
             \ paused for platform maintenance (errorCode `WRITE_FROZEN`), and nothing\
-            \ was changed; retry after the `Retry-After` header."
+            \ was changed; retry after the `Retry-After` header. Also returned when\
+            \ the erasure status cannot be read: The service is temporarily unavailable.\
+            \ Retry the request."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
         "429":
           description: You have exceeded the per-minute request limit for your account. Read the `Retry-After` response header for the number of seconds to wait before retrying, and the `X-RateLimit-Limit` header for your limit. See the rate limits guide for the per-plan limits and recommended backoff.
           headers:
@@ -8681,7 +8846,7 @@ paths:
             \ paused for platform maintenance (errorCode `WRITE_FROZEN`; this search\
             \ route is refused too, retry after `Retry-After`)."
         "402":
-          description: "A limit of your subscription was reached (errorCode `SUBSCRIPTION_LIMIT_EXCEEDED`): a usage cap your app context sets per user, or your account's monthly credit limit once this month's reads or data transferred out are past your plan's free allowance. The body also carries `meterId`, `limit` and `currentUsage`."
+          description: "A limit of your subscription was reached (errorCode `SUBSCRIPTION_LIMIT_EXCEEDED`), for example your account's monthly credit limit or a usage cap your app context sets per user. For the credit limit or a per-user cap the body also carries `meterId`, `limit` and `currentUsage`."
       security:
         - BearerAuth: []
   /v1/me/erasure/{id}/cancel:
@@ -9950,15 +10115,46 @@ paths:
         \ which includes the whole of January 31), an instant as a moment in that\
         \ one spelling (for example `filter.startsAt.from=2026-11-20T00:00:00.000Z&filter.startsAt.to=2026-11-20T23:59:59.999Z`,\
         \ which matches the whole of 20 November: both bounds are inclusive, and a\
-        \ moment cannot be finer than a millisecond). To match any of several values\
-        \ of a filterable string, enum, number or instant field, send `filter.<field>.in`\
-        \ with 1 to 10 comma-separated values, each at most 128 characters and without\
-        \ a comma, unique and in ascending order (by value when every value is a plain\
-        \ decimal in that shortest form, otherwise in character-code order: `9,010`\
-        \ is in character order, so it is sent `010,9`; for example `filter.city.in=Leeds,York`\
-        \ or `filter.zip.in=9,10`). At most three fields can have a range or a set,\
-        \ and not together with an exact `filter.<field>` or each other on the same\
-        \ field, nor on the field a `record`-mode public view publishes by (`publishWhen.field`).\
+        \ moment cannot be finer than a millisecond). For a bound that leaves its\
+        \ own value out, send `filter.<field>.gt` in place of `.from` or `filter.<field>.lt`\
+        \ in place of `.to`, in the same spelling (for example `filter.price.gt=10&filter.price.lt=20`);\
+        \ on a `date` field `.gt` starts the day after its day and `.lt` ends the\
+        \ day before. A field takes one lower and one upper bound, and a range with\
+        \ no value between its bounds is refused. A filterable `string` or `enum`\
+        \ field takes a range too, in `text` search only (`mode=text`, or left out\
+        \ on a type whose first offered mode is `text`; refused in `semantic` and\
+        \ `hybrid` search): its values are compared character by character, by Unicode\
+        \ code point, so upper case comes before lower case (for example `filter.postcode.from=LS1&filter.postcode.lt=LS3`).\
+        \ A string-range bound is 1 to 128 characters and may contain letters and\
+        \ digits of any alphabet, `_`, `.` and `-` (not first), and is not `AND`,\
+        \ `OR`, `NOT` or `TO` (`to` in any case); a value with spaces or other characters\
+        \ cannot be used as a bound, and nor can one that reads as a number (`10000`,\
+        \ a zero-padded code such as `02134`, `1e5`, `inf`, `infinity` or `nan` in\
+        \ any case), a date (`YYYY-MM-DD`), an IPv4 address (`10.0.0.1`) or `true`/`false`,\
+        \ since a string range compares text only. Bounds are compared in their composed\
+        \ Unicode form (NFC). To match any of several values of a filterable string,\
+        \ enum, number or instant field, send `filter.<field>.in` with 1 to 25 comma-separated\
+        \ values, each at most 128 characters and without a comma, unique and in ascending\
+        \ order (by value when every value is a plain decimal in that shortest form,\
+        \ otherwise in character-code order: `9,010` is in character order, so it\
+        \ is sent `010,9`; for example `filter.city.in=Leeds,York` or `filter.zip.in=9,10`).\
+        \ To leave out the records with a value, send `filter.<field>.ne` with one\
+        \ value, written as for `filter.<field>` (a number in the shortest form a\
+        \ range bound takes), on a filterable string, enum, number, instant or boolean\
+        \ field (for example `filter.city.ne=Leeds`); to leave out the records with\
+        \ any of several values, send `filter.<field>.nin`, written as `filter.<field>.in`\
+        \ is, on a filterable string, enum, number or instant field (for example `filter.city.nin=Leeds,York`);\
+        \ one value may be sent either way. A record with no value for the field is\
+        \ kept by both. Neither applies to a `date` field (a day is a range: use `filter.<field>.from`\
+        \ and `filter.<field>.to`) or an `array` field. At most five fields can have\
+        \ a range, a set or an exclusion, and a field takes only one of `filter.<field>`,\
+        \ a range, `.in`, `.ne` or `.nin`, except a range with `.ne` (for example\
+        \ `filter.price.from=10&filter.price.to=20&filter.price.ne=15`). A search\
+        \ sends at most 100 filter values in all: each exact filter, range bound and\
+        \ `.ne` counts as one, and so does each value of a `.in` or `.nin` set. In\
+        \ a `semantic` or `hybrid` search fewer may fit, because some filters take\
+        \ more than one condition there (a `400` says so); none of them except `filter.<field>`\
+        \ applies to the field a `record`-mode public view publishes by (`publishWhen.field`).\
         \ There is no total count: page with `offset` while `hasMore` is true. To\
         \ list the records that match your filters without searching for text, leave\
         \ out `q` and send at least one filter or a `publishedAfter`/`publishedBefore`\
@@ -10001,6 +10197,8 @@ paths:
         \ nearest first. It is billed as one text search. A flagged page with no results\
         \ is not billed. The type must offer `text`. With a `q`, the radius filters\
         \ the results, which keep their usual order. Each result then carries `distanceMeters`.\
+        \ To also keep the records that have no location, send `unlocated=include`\
+        \ with a `q`: they keep their place in the usual order and carry no `distanceMeters`.\
         \ The centre is rounded to 3 decimal places (about 110 m) and the radius up\
         \ to the next of 1, 2, 5, 10, 25, 50, 100 or 200 km. Location search is not\
         \ available on the Free plan, and needs the Geocoding waiver, signed for the\
@@ -10021,12 +10219,14 @@ paths:
           type: string
       - name: q
         in: query
-        description: "The text to search for, at most 256 characters. Required, except\
-          \ with `near.*`, a filter, `publishedAfter`/`publishedBefore` or `sortBy`:\
-          \ with `near.*`, leave it out to list the records near a place, nearest\
-          \ first; with at least one `filter.<field>` or publish-time bound, leave\
-          \ it out to list the records that match; with `sortBy` and neither, leave\
-          \ it out to list the type's records in that field's order."
+        description: "The text to search for, at most 512 characters and 32 words\
+          \ (a word is a run of letters and digits: any other character, `.` and `_`\
+          \ included, separates words). Required, except with `near.*`, a filter,\
+          \ `publishedAfter`/`publishedBefore` or `sortBy`: with `near.*`, leave it\
+          \ out to list the records near a place, nearest first; with at least one\
+          \ `filter.<field>` or publish-time bound, leave it out to list the records\
+          \ that match; with `sortBy` and neither, leave it out to list the type's\
+          \ records in that field's order."
         schema:
           type: string
       - name: mode
@@ -10177,6 +10377,15 @@ paths:
           type: integer
           format: int64
           example: 5000
+      - name: unlocated
+        in: query
+        description: "`include` keeps the records with no location in a search near\
+          \ a place, beside those within the radius. Send with `near.lat`, `near.lon`,\
+          \ `near.radius` and a `q`; with no `q` it is refused."
+        schema:
+          type: string
+          enum:
+          - include
       responses:
         "200":
           description: A page of matching public records.
@@ -10188,8 +10397,10 @@ paths:
           description: "A missing or invalid parameter, a mode the type does not offer,\
             \ a filter the type does not allow or a value, range bound or set that\
             \ is not in its required form (an `instant` in any spelling other than\
-            \ `YYYY-MM-DDTHH:MM:SS.sssZ`), a range on an `array` field (`PUBLIC_SEARCH_FILTER_NOT_ALLOWED`),\
-            \ or a search near a place on a type that does not offer it (`PUBLIC_SEARCH_NEAR_NOT_AVAILABLE`),\
+            \ `YYYY-MM-DDTHH:MM:SS.sssZ`), a range on an `array` field, a range on\
+            \ a `string` or `enum` field outside `text` search, or more filter values\
+            \ than a search takes (`PUBLIC_SEARCH_FILTER_NOT_ALLOWED`), or a search\
+            \ near a place on a type that does not offer it (`PUBLIC_SEARCH_NEAR_NOT_AVAILABLE`),\
             \ or a `sortBy` the type or the request does not allow, or an `order`\
             \ sent without `sortBy` (`PUBLIC_SEARCH_SORT_NOT_ALLOWED`), or a `publishedAfter`\
             \ or `publishedBefore` on a type not yet prepared for search by publish\
@@ -11315,8 +11526,9 @@ components:
             \ of the version history of a record, document, entity, user or folder,\
             \ and a create that returned one that already existed), `list`, `lookup`,\
             \ `search`, `rag`, or `export` (a data export that revealed sensitive\
-            \ values: one entry per exported context, with no subject, `resourceType`\
-            \ `export` and the export job id as `resourceId`)."
+            \ values: one entry per exported context, `resourceType` `export` and\
+            \ the export job id as `resourceId`; a subject export's entries name the\
+            \ person, a tenant or context export's name no subject)."
           example: read
           enum:
           - read
@@ -12122,19 +12334,25 @@ components:
             \ declares via `identityProjectionClaims`. Updated each time this principal\
             \ signs in to this app context through its identity provider, to the declared\
             \ names the provider asserts at that sign-in: a changed value is updated,\
-            \ and a name no longer declared or no longer asserted is removed. A principal\
-            \ who never signs in to this app context keeps the values the profile\
-            \ was given; an invited member has none until they accept and sign in.\
-            \ It cannot be modified via PUT/PATCH on this endpoint (platform-write-only).\
-            \ Absent when your context declares no projection, when none of the declared\
-            \ names have a captured value for this principal, or before this principal's\
-            \ first successful sign-in. **Returned to any caller who can read this\
-            \ profile at all (the same `profiles:r` grant this whole response is already\
-            \ gated behind) — it is NOT additionally gated the way `email` on this\
-            \ same response is.** Declaring `identityProjectionClaims` is itself the\
-            \ opt-in control (requires your platform provisioning credential to set),\
-            \ so declare only names you intend every `profiles:r` holder in this context\
-            \ to see."
+            \ and a name no longer asserted is removed. A name your context stops\
+            \ declaring is left out of every read of the profile at once, for every\
+            \ principal, whether or not they sign in again (its version history, which\
+            \ records past states with every value redacted, is not narrowed). A declared\
+            \ name's value changes only at a sign-in: a principal who never signs\
+            \ in to this app context again keeps the values the profile was given\
+            \ for the names still declared. An invited member has none until they\
+            \ accept and sign in. It cannot be modified via PUT/PATCH on this endpoint\
+            \ (platform-write-only). Absent when your context declares no projection,\
+            \ when none of the declared names have a captured value for this principal,\
+            \ or before this principal's first successful sign-in. **Returned to any\
+            \ caller who can read this profile at all (the same `profiles:r` grant\
+            \ this whole response is already gated behind) — it is NOT additionally\
+            \ gated the way `email` on this same response is.** Declaring `identityProjectionClaims`\
+            \ is itself the opt-in control (requires your platform provisioning credential\
+            \ to set), so declare only names you intend every `profiles:r` holder\
+            \ in this context to see."
+        scopeSize:
+          $ref: "#/components/schemas/ScopeSizeResponse"
       description: An access profile — the permission row for one principal within
         one app context.
     ScopeClause:
@@ -12612,6 +12830,47 @@ components:
         \ to (`data_scope`) and any named capabilities (`granted_capabilities`). An\
         \ action is permitted if any clause allows it and that clause's data scope\
         \ matches the target."
+    ScopeSizeResponse:
+      type: object
+      properties:
+        compressedBytes:
+          type: integer
+          description: "The compiled permissions' size in bytes, compressed and base64-encoded\
+            \ as a token carries them."
+          format: int32
+          example: 1150
+        limitBytes:
+          type: integer
+          description: The scope-size limit on `compressedBytes`.
+          format: int32
+          example: 5632
+        clauses:
+          type: integer
+          description: The number of scope clauses compiled.
+          format: int32
+          example: 12
+        clauseLimit:
+          type: integer
+          description: The scope-size limit on `clauses`.
+          format: int32
+          example: 300
+        overLimit:
+          type: boolean
+          description: "True when a sign-in would be refused for this size: over `limitBytes`,\
+            \ over `clauseLimit`, or over the limit on the uncompressed size (262,144\
+            \ bytes), which is not reported separately. Decided by the same check\
+            \ a sign-in runs."
+          example: false
+      description: "How close the compiled permissions are to the scope-size limit.\
+        \ Every token minted for a principal carries its access profile's permissions\
+        \ compressed, and a sign-in is refused when they exceed a limit: `compressedBytes`\
+        \ over `limitBytes`, or `clauses` over `clauseLimit`, or a third limit on\
+        \ the uncompressed size; `overLimit` covers all three. Measured exactly as\
+        \ a sign-in measures it, so track it (for example in CI) to see a breach coming\
+        \ before a principal is refused. For an access profile that composes roles,\
+        \ this is the composed total and changes when one of its roles changes; a\
+        \ role edit is checked against the role alone, not against every profile that\
+        \ composes it."
     AccessProfileRequest:
       type: object
       properties:
@@ -13094,6 +13353,8 @@ components:
             scope:org:
             - org_engineering
             - org_sales
+        scopeSize:
+          $ref: "#/components/schemas/ScopeSizeResponse"
         createdAt:
           type: string
           description: "When the role was created, as an ISO-8601 UTC timestamp."
@@ -13291,6 +13552,183 @@ components:
       description: "A single entry in the audit-trail version history of a record,\
         \ document, entity, user, folder, schema, role or access profile. Returned\
         \ by the `.../versions` routes of those resources."
+    DeletionCertificate:
+      type: object
+      properties:
+        schemaVersion:
+          type: integer
+          description: "The certificate format version, `1`."
+          format: int32
+        certificateId:
+          type: string
+          description: The certificate's identifier.
+        kind:
+          type: string
+          description: "`subject_erasure`, `context_deletion` or `account_deletion`."
+          enum:
+          - subject_erasure
+          - context_deletion
+          - account_deletion
+        accountId:
+          type: string
+          description: The account involved.
+        tenantId:
+          type: string
+          description: The tenant involved.
+        contextId:
+          type: string
+          description: The app context involved.
+        requestId:
+          type: string
+          description: The request involved.
+        requestedAt:
+          type: string
+          description: "When the deletion was requested, in ISO 8601, UTC, with milliseconds."
+        completedAt:
+          type: string
+          description: "When the deletion completed, in ISO 8601, UTC, with milliseconds."
+        initiator:
+          type: object
+          description: "Who initiated it: `type` (`operator`, `api_key` or `user`)\
+            \ and `id`."
+          allOf:
+          - $ref: "#/components/schemas/DeletionCertificateInitiator"
+        counts:
+          type: object
+          additionalProperties:
+            type: integer
+            description: "How many items the platform's deletion process counted as\
+              \ deleted, per store. A store that was not counted is left out; a store\
+              \ that was counted and held nothing is 0."
+            format: int64
+          description: "How many items the platform's deletion process counted as\
+            \ deleted, per store. A store that was not counted is left out; a store\
+            \ that was counted and held nothing is 0."
+        tenants:
+          type: array
+          description: "An account deletion only: one entry per deleted tenant, with\
+            \ its `tenantId`, `mode` and its own `counts`."
+          items:
+            $ref: "#/components/schemas/DeletionCertificateTenant"
+        accountStores:
+          type: object
+          additionalProperties:
+            type: integer
+            description: "An account deletion only: the counts of the account-level\
+              \ stores, by the same rule as `counts`."
+            format: int64
+          description: "An account deletion only: the counts of the account-level\
+            \ stores, by the same rule as `counts`."
+        residuals:
+          type: array
+          description: "Where copies can still exist after the deletion, and the latest\
+            \ date each can survive until: the search index storage, earlier versions\
+            \ of stored files, the backup and recovery copies the platform keeps for\
+            \ a limited time and then removes automatically, and, after a context\
+            \ delete or an end-subject erasure, data exports taken before the deletion.\
+            \ None of them is served by the API except a data export, which stays\
+            \ downloadable with your root key until it expires."
+          items:
+            $ref: "#/components/schemas/DeletionCertificateResidual"
+        pending:
+          type: array
+          description: "After an end-subject erasure or a context delete only: the\
+            \ stores where a copy may remain because its removal was started and not\
+            \ yet confirmed when the certificate was issued, listed here instead of\
+            \ being counted as done (a store is listed whether or not it held a copy).\
+            \ Each entry names the store and the latest date a copy can survive until.\
+            \ None of these copies is served by the API."
+          items:
+            $ref: "#/components/schemas/DeletionCertificatePending"
+        fingerprintAlgorithm:
+          type: string
+          description: '`SHA-256`.'
+        fingerprint:
+          type: string
+          description: "Lower-case hexadecimal SHA-256 of this certificate without\
+            \ its `fingerprint` member, written as canonical JSON (RFC 8785: members\
+            \ sorted, no whitespace, whole numbers only). Recompute it from the JSON\
+            \ you received to check that your copy is unchanged."
+      description: "A deletion certificate lists identifiers, times and counts only,\
+        \ never the erased content. A member whose value is not known is left out."
+    DeletionCertificateInitiator:
+      type: object
+      properties:
+        type:
+          type: string
+          description: "`operator`, `api_key` or `user`."
+          enum:
+          - operator
+          - api_key
+          - user
+        id:
+          type: string
+          description: The initiator's identifier.
+      description: Who initiated the deletion.
+    DeletionCertificatePending:
+      type: object
+      properties:
+        store:
+          type: string
+          description: '`searchIndex` (the search index storage) or `vectorIndex`
+            (the vector index and the text passages kept for retrieval).'
+          enum:
+          - searchIndex
+          - vectorIndex
+        days:
+          type: integer
+          description: How many days after `completedAt` a copy can survive.
+          format: int32
+        latestSurvivalDate:
+          type: string
+          description: "A UTC date: the latest date a copy can survive until."
+      description: A delete that was started and not yet confirmed when the certificate
+        was issued.
+    DeletionCertificateResidual:
+      type: object
+      properties:
+        store:
+          type: string
+          description: "`searchIndex` (the search index storage), `storedFileVersions`\
+            \ (earlier versions of stored files), `backupCopies` (the backup and recovery\
+            \ copies the platform keeps for a limited time and then removes automatically)\
+            \ or `exports` (a data export taken before a context delete or an end-subject\
+            \ erasure: kept for 7 days after it completes, and each of its files is\
+            \ deleted at most 10 days after it was written)."
+          enum:
+          - searchIndex
+          - storedFileVersions
+          - backupCopies
+          - exports
+        days:
+          type: integer
+          description: How many days after `completedAt` the copy can survive.
+          format: int32
+        latestSurvivalDate:
+          type: string
+          description: "A UTC date: the latest date that copy can survive until."
+      description: One place a copy can still exist after the deletion.
+    DeletionCertificateTenant:
+      type: object
+      properties:
+        tenantId:
+          type: string
+          description: The deleted tenant's identifier.
+        mode:
+          type: string
+          description: "The tenant's mode: `live` or `test`."
+        counts:
+          type: object
+          additionalProperties:
+            type: integer
+            description: "How many items the platform's deletion process counted as\
+              \ deleted, per store. A store that was not counted is left out; a store\
+              \ that was counted and held nothing is 0."
+            format: int64
+          description: "How many items the platform's deletion process counted as\
+            \ deleted, per store. A store that was not counted is left out; a store\
+            \ that was counted and held nothing is 0."
+      description: One deleted tenant of an account deletion.
     AccessProfilePage:
       type: object
       properties:
@@ -13383,6 +13821,8 @@ components:
           $ref: "#/components/schemas/DocumentsSection"
         records:
           $ref: "#/components/schemas/RecordsSection"
+        history:
+          $ref: "#/components/schemas/HistorySection"
         inference:
           $ref: "#/components/schemas/TenantInferenceSection"
       description: Full usage breakdown for a single AppContext within one of your
@@ -13422,9 +13862,10 @@ components:
           example: 4200000
         searchIngest:
           type: integer
-          description: "Credits consumed by ingesting documents and records into search\
-            \ indices, including the document ingest fee and the price of each file\
-            \ upload"
+          description: "Credits consumed by indexing documents and records for search\
+            \ (each item indexed, and each write that changed what the index holds),\
+            \ removing items from the index, the document ingest fee and the price\
+            \ of each file upload"
           format: int64
           example: 3100
         searchIngestMilli:
@@ -13465,8 +13906,8 @@ components:
           example: 120000
         storageEstimate:
           type: integer
-          description: Estimated storage credits this period (final billing runs at
-            cycle end)
+          description: "Estimated storage credits this period. Storage is billed each\
+            \ week, for the bytes held over that week."
           format: int64
           example: 4700
         storageEstimateMilli:
@@ -13497,10 +13938,10 @@ components:
           example: 0
         scriptExecution:
           type: integer
-          description: "Credits consumed by script execution time (trigger rules,\
-            \ synchronous `POST /v1/scripts/execute` calls and agent script tools)\
-            \ beyond the allowance your billable operations earned. See the `execution`\
-            \ section for the millisecond figures behind this charge."
+          description: "Credits consumed by script executions (trigger rules, synchronous\
+            \ `POST /v1/scripts/execute` calls and agent script tools): the per-execution\
+            \ fee, plus execution time beyond the allowance your billable operations\
+            \ earned. See the `execution` section for the figures behind this charge."
           format: int64
           example: 0
         scriptExecutionMilli:
@@ -13544,6 +13985,74 @@ components:
         dataExportMilli:
           type: integer
           description: dataExport in milli-credit precision (exact)
+          format: int64
+          example: 0
+        readAccessLog:
+          type: integer
+          description: "Credits consumed by read-access log entries: 4 milli-credits\
+            \ for each logged read, inside the read allowance too. A data export's\
+            \ log entry is not charged here."
+          format: int64
+          example: 0
+        readAccessLogMilli:
+          type: integer
+          description: readAccessLog in milli-credit precision (exact)
+          format: int64
+          example: 0
+        setupOperations:
+          type: integer
+          description: "Credits consumed by setup operations: 40 milli-credits for\
+            \ each API call that creates or changes a folder, schema, role, scoped\
+            \ or publishable key, sign-in issuer, app context, access profile, trigger\
+            \ rule, agent, script or namespace, or deletes a folder, schema, role,\
+            \ script or namespace. A repeated call that changes nothing is not charged,\
+            \ except a new script version or a new agent version, which is charged\
+            \ each time."
+          format: int64
+          example: 0
+        setupOperationsMilli:
+          type: integer
+          description: setupOperations in milli-credit precision (exact)
+          format: int64
+          example: 0
+        tokenMints:
+          type: integer
+          description: "Credits consumed by scoped-token mints: 12 milli-credits for\
+            \ each token issued by `POST /v1/auth/token`. Token exchange and assume\
+            \ are not charged."
+          format: int64
+          example: 0
+        tokenMintsMilli:
+          type: integer
+          description: tokenMints in milli-credit precision (exact)
+          format: int64
+          example: 0
+        webhookAttempts:
+          type: integer
+          description: "Credits consumed by webhook deliveries: 25 milli-credits for\
+            \ each delivery attempt that sent a request to your endpoint, whatever\
+            \ the outcome; each retry is its own attempt. Attempts that send nothing,\
+            \ `limit.reached` deliveries, and attempts sent while your account is\
+            \ at its credit limit are not charged."
+          format: int64
+          example: 0
+        webhookAttemptsMilli:
+          type: integer
+          description: webhookAttempts in milli-credit precision (exact)
+          format: int64
+          example: 0
+        publicSearchReindex:
+          type: integer
+          description: "Credits consumed by re-indexing for public search: when a\
+            \ type that already has records starts offering public search, or its\
+            \ public view changes between record and projection mode, each record\
+            \ (or public copy) re-indexed so a search can filter it by publish time\
+            \ is charged once as an indexed write, the record write plus its indexing."
+          format: int64
+          example: 0
+        publicSearchReindexMilli:
+          type: integer
+          description: publicSearchReindex in milli-credit precision (exact)
           format: int64
           example: 0
       description: Per-category credit decomposition for the period. Each category
@@ -13719,11 +14228,11 @@ components:
             \ line (`reads.dataOut`), not as a separate per-download charge."
           format: int64
           example: 0
-      description: "Pre-signed download URL usage. Document-download egress is metered\
-        \ as part of the unified data-out line: it draws your plan's included data-out\
-        \ allowance and is billed at the data-out rate above it — see `reads.dataOut`.\
-        \ This section is the document-download byte detail; its `credits` is always\
-        \ 0 (the charge appears on the data-out line, not here)."
+      description: "Download link usage. Document-download egress is metered as part\
+        \ of the unified data-out line: it draws your plan's included data-out allowance\
+        \ and is billed at the data-out rate above it — see `reads.dataOut`. This\
+        \ section is the document-download byte detail; its `credits` is always 0\
+        \ (the charge appears on the data-out line, not here)."
     ExecutionSection:
       type: object
       properties:
@@ -13744,23 +14253,23 @@ components:
         includedMillis:
           type: integer
           description: "Execution time included at no charge and actually applied\
-            \ against your execution time this period. A simple record write earns\
-            \ 350 ms; a document ingest 1000 ms; a read charged as overage 150 ms\
-            \ (a read inside your plan's allowance earns nothing). An indexed, oversized\
-            \ or foldered write earns a different amount because it is priced differently\
-            \ — this figure is the exact total applied, so you do not have to reconstruct\
-            \ it. Note it reports the allowance CONSUMED, not the allowance earned:\
-            \ an execution that finished well inside its included time contributes\
-            \ only what it used. It also absorbs the full duration of any execution\
-            \ we do not charge for at all — an internal platform error, for instance\
-            \ — so this figure can exceed what your own operations earned. Both are\
-            \ what keep the arithmetic above exact."
+            \ against your execution time this period. A record or identity write\
+            \ or delete, or a document update or delete, earns 350 ms; a document\
+            \ ingest 1000 ms; a read charged as overage 150 ms (a read inside your\
+            \ plan's allowance earns nothing). This figure is the exact total applied,\
+            \ so you do not have to reconstruct it. Note it reports the allowance\
+            \ CONSUMED, not the allowance earned: an execution that finished well\
+            \ inside its included time contributes only what it used. It also absorbs\
+            \ the full duration of any execution we do not charge for at all — an\
+            \ internal platform error, for instance — so this figure can exceed what\
+            \ your own operations earned. Both are what keep the arithmetic above\
+            \ exact."
           format: int64
-          example: 649000
+          example: 401000
         billableMillis:
           type: integer
-          description: "The portion of that time actually charged, after the 200 ms\
-            \ per-execution baseline and the included time above"
+          description: "The portion of that time actually charged: the total time\
+            \ less the included time above"
           format: int64
           example: 1500
         credits:
@@ -13775,15 +14284,35 @@ components:
             \ milli-credits, so 1500 billable milliseconds is 15 milli-credits."
           format: int64
           example: 15
+        chargedExecutions:
+          type: integer
+          description: Executions charged the per-execution fee of 10 milli-credits
+            this period. An execution that ended in an internal platform error is
+            not charged.
+          format: int64
+          example: 1240
+        feeCredits:
+          type: integer
+          description: Credits charged as the per-execution fee (rounded down; see
+            feeCreditsMilli)
+          format: int64
+          example: 12
+        feeCreditsMilli:
+          type: integer
+          description: "feeCredits in milli-credit precision (exact): 10 milli-credits\
+            \ for each charged execution"
+          format: int64
+          example: 12400
       description: "Script execution time this period — trigger rules, synchronous\
         \ `POST /v1/scripts/execute` calls and agent script tools together — and the\
         \ surcharge it incurred. The millisecond figures are SUPPORTING detail so\
         \ you can verify the charge — the billing unit is credits, never milliseconds.\
-        \ To check it yourself: billableMillis is totalMillis, plus 200 ms per execution,\
-        \ less includedMillis; the charge is then 1 credit per 100 seconds of billableMillis,\
-        \ with sub-credit remainders carried forward within the period rather than\
-        \ rounded away. Because remainders carry, compare creditsMilli against your\
-        \ period-to-date total rather than against a single execution."
+        \ To check it yourself: billableMillis is totalMillis less includedMillis;\
+        \ the charge is then 1 credit per 100 seconds of billableMillis, with sub-credit\
+        \ remainders carried forward within the period rather than rounded away. Because\
+        \ remainders carry, compare creditsMilli against your period-to-date total\
+        \ rather than against a single execution. Each charged execution also pays\
+        \ a fee of 10 milli-credits, reported separately as feeCreditsMilli."
     GeocodingSection:
       type: object
       properties:
@@ -13807,6 +14336,14 @@ components:
           format: int64
           example: 0
       description: Address geocoding activity for the period
+    HistorySection:
+      type: object
+      properties:
+        primaryStorageBytes:
+          $ref: "#/components/schemas/StorageEntry"
+        secondaryStorageBytes:
+          $ref: "#/components/schemas/StorageEntry"
+      description: "Version-history storage, on the same two tiers as other storage."
     IdentitySection:
       type: object
       properties:
@@ -13958,6 +14495,8 @@ components:
           $ref: "#/components/schemas/LimitInForce"
         exportSizeLimitBytes:
           $ref: "#/components/schemas/LimitInForce"
+        subjectExportsPerDay:
+          $ref: "#/components/schemas/LimitInForce"
         requestsPerMinute:
           $ref: "#/components/schemas/LimitInForce"
       description: "The limits in force when the report is generated, whatever period\
@@ -13980,16 +14519,17 @@ components:
         rows:
           type: integer
           description: Number of logged reads (one per emitted access record) this
-            period. Not currently charged.
+            period.
           format: int64
         rowCredits:
           type: integer
-          description: "Currently 0: logged-read writes are not charged."
+          description: "Milli-credits charged for logged reads this period: 4 for\
+            \ each logged read, also on the `credits.breakdown.readAccessLog` line.\
+            \ A data export's log entry is not charged."
           format: int64
       description: "PHI read-access logging metering. `storageBytes` is the retained\
-        \ read-access-log storage, billed at the audit rate. `rows` counts logged\
-        \ reads and is reported for information; logged-read writes are not currently\
-        \ charged."
+        \ read-access-log storage, billed at the primary rate. `rows` counts logged\
+        \ reads and `rowCredits` is what they were charged."
     ReadCalls:
       type: object
       properties:
@@ -14059,7 +14599,7 @@ components:
         edgeHitsOverageCreditsMilli:
           type: integer
           description: "edgeHitsOverageCredits in milli-credit precision (exact):\
-            \ 2 milli-credits per 3 hits"
+            \ 10 milli-credits per 3 hits"
           format: int64
           example: 0
       description: Per-call read metering
@@ -14109,8 +14649,6 @@ components:
         primaryStorageBytes:
           $ref: "#/components/schemas/StorageEntry"
         secondaryStorageBytes:
-          $ref: "#/components/schemas/StorageEntry"
-        auditStorageBytes:
           $ref: "#/components/schemas/StorageEntry"
       description: Record activity breakdown
     RefusalsSection:
@@ -14172,6 +14710,8 @@ components:
           $ref: "#/components/schemas/StorageEntry"
         hybrid:
           $ref: "#/components/schemas/StorageEntry"
+        vectors:
+          $ref: "#/components/schemas/StorageEntry"
         parentChunks:
           $ref: "#/components/schemas/StorageEntry"
       description: Search index storage bytes and estimated credits by index type
@@ -14185,15 +14725,17 @@ components:
           example: 1024000
         estimatedCredits:
           type: integer
-          description: Estimated credits this period for this storage (final billing
-            at cycle end)
+          description: "The month's charge for the bytes stored now, held for the\
+            \ whole month, in whole credits (rounded down from `estimatedCreditsMilli`).\
+            \ Storage is billed each week, for the bytes held over that week."
           format: int64
           example: 10
         estimatedCreditsMilli:
           type: integer
           description: "estimatedCredits in milli-credit precision (1 credit = 1000\
-            \ milli-credits). Storage is priced in whole credits per 100 MB, so this\
-            \ equals estimatedCredits * 1000."
+            \ milli-credits). The month's charge for the bytes stored now, held for\
+            \ the whole month; the charge itself follows the bytes held over time,\
+            \ per 100 MB (100,000,000 bytes). estimatedCredits is this rounded down."
           format: int64
           example: 10000
       description: Storage bytes with estimated monthly credit cost
@@ -14232,6 +14774,8 @@ components:
           $ref: "#/components/schemas/DocumentsSection"
         records:
           $ref: "#/components/schemas/RecordsSection"
+        history:
+          $ref: "#/components/schemas/HistorySection"
         inference:
           $ref: "#/components/schemas/TenantInferenceSection"
       description: Full usage breakdown for a single environment
@@ -14278,6 +14822,8 @@ components:
           $ref: "#/components/schemas/ReadAccessSection"
         identity:
           $ref: "#/components/schemas/IdentitySection"
+        history:
+          $ref: "#/components/schemas/HistorySection"
         inference:
           $ref: "#/components/schemas/InferenceSection"
         reads:
@@ -15001,14 +15547,14 @@ components:
           example: 550e8400-e29b-41d4-a716-446655440000
         downloadUrl:
           type: string
-          description: "Presigned download URL for the file (for an image, a copy\
-            \ of the processed image). Short-lived — fetch the file before the time\
-            \ given in `expires`."
-          example: https://files.example.com/uploads/...?X-Amz-Signature=...
+          description: "Signed download link for the file (for a document of a `PUBLIC_MEDIA`\
+            \ type, a copy of the processed image). Short-lived: fetch the file before\
+            \ the time given in `expires`."
+          example: https://files.example.com/uploads/...
         expires:
           type: integer
-          description: Epoch-millis (Unix milliseconds) timestamp at which the presigned
-            URL expires.
+          description: Epoch-millis (Unix milliseconds) timestamp at which the link
+            expires.
           format: int64
           example: 1779999999999
         fileType:
@@ -15017,7 +15563,7 @@ components:
             \ `fileType`): the uploader's declaration, not checked against the file's\
             \ content."
           example: application/pdf
-      description: Presigned download URL for a file-backed document.
+      description: Signed download link for a file-backed document.
     DocumentTextResponse:
       type: object
       properties:
@@ -15646,12 +16192,13 @@ components:
           type: integer
           description: "Number of rows that referenced the erased subject through\
             \ a reverse-indexed `reference` field, counted before the erasure ran\
-            \ (including any such rows that the same request then deleted). Reverse\
-            \ indexing is a schema setting the public API does not offer, so this\
-            \ is 0 for schemas created through it; a plain `reference` field, or an\
-            \ id copied into a text field, is not counted. This is a report for your\
-            \ own diagnosis: erasure does not change records it does not solely own,\
-            \ so nothing is repaired for you."
+            \ (including any such rows that the same request then deleted); it can\
+            \ include a row that references another subject of a different type holding\
+            \ the same value. Reverse indexing is a schema setting the public API\
+            \ does not offer, so this is 0 for schemas created through it; a plain\
+            \ `reference` field, or an id copied into a text field, is not counted.\
+            \ This is a report for your own diagnosis: erasure does not change records\
+            \ it does not solely own, so nothing is repaired for you."
           format: int64
           example: 0
         sharedRowsSkipped:
@@ -15684,9 +16231,11 @@ components:
             \ Absent when the identity was deleted."
           nullable: true
           example: true
-      description: "Completion certificate for an erasure request: which contexts\
-        \ were swept, the per-context deletion counts, whether the identity was kept,\
-        \ and reports of references and shared rows that were detected but not cascaded."
+      description: "Result summary for an erasure request: which contexts were swept,\
+        \ the per-context deletion counts, whether the identity was kept, and reports\
+        \ of references and shared rows that were detected but not cascaded. The deletion\
+        \ certificate to keep as evidence is the separate `deletionCertificate` member\
+        \ of the response."
     ErasureContextResult:
       type: object
       properties:
@@ -15709,6 +16258,17 @@ components:
           description: Number of folders deleted in this context.
           format: int64
           example: 3
+        foldersKeptNotEmpty:
+          type: integer
+          description: "Number of folders the subject solely owned that were kept,\
+            \ not deleted, because they still held something this erasure does not\
+            \ delete: a document, record or sub-folder that belongs to another owner,\
+            \ or that the subject shares with one. A kept folder keeps its name and\
+            \ still names the subject as its owner, so the items in it keep a folder\
+            \ to belong to. Counted neither in `foldersDeleted` nor in the result\
+            \ summary's `sharedRowsSkipped`."
+          format: int64
+          example: 0
         identityRowsDeleted:
           type: integer
           description: "Number of identity rows deleted: 1 for the subject's user\
@@ -15716,7 +16276,7 @@ components:
             \ counted). Because the subject's identity is account-wide rather than\
             \ per-context, it is counted only once here — against the first context\
             \ swept — and only when the identity was deleted; otherwise it is 0 everywhere\
-            \ and the certificate's `identityRetained` is true."
+            \ and the result summary's `identityRetained` is true."
           format: int64
           example: 1
       description: Deletion counts for a single erased context.
@@ -15727,13 +16287,13 @@ components:
           type: string
           description: "Opaque identifier for the erasure request. Pass this to `GET\
             \ /v1/erasure-requests/{id}` to poll for status and, once complete, the\
-            \ certificate."
+            \ result."
           example: er_550e8400e29b41d4a716446655440000
         status:
           type: string
           description: "Current status of the job. `accepted` immediately after submission,\
-            \ then `processing` while the erasure runs, then either `completed` (the\
-            \ certificate is populated) or `failed` (see `failureReason`)."
+            \ then `processing` while the erasure runs, then either `completed` (`certificate`\
+            \ and `deletionCertificate` are populated) or `failed` (see `failureReason`)."
           example: accepted
           enum:
           - accepted
@@ -15775,9 +16335,19 @@ components:
           - cancelled
         certificate:
           $ref: "#/components/schemas/ErasureCertificate"
-      description: Job handle and result for an asynchronous erasure request. While
-        the job runs this carries its status; once it completes it also carries a
-        certificate recording what the request swept and deleted.
+        deletionCertificate:
+          type: object
+          description: "The deletion certificate of this erasure. Present once the\
+            \ request has completed; absent on requests that completed before deletion\
+            \ certificates existed. It lists identifiers, times and counts only, never\
+            \ the erased content. Keep a copy as your evidence of the deletion; its\
+            \ `fingerprint` lets you check that your copy is unchanged."
+          allOf:
+          - $ref: "#/components/schemas/DeletionCertificate"
+      description: "Job handle and result for an asynchronous erasure request. While\
+        \ the job runs this carries its status; once it completes it also carries\
+        \ a result summary (`certificate`) of what the request swept and deleted,\
+        \ and its deletion certificate (`deletionCertificate`)."
     ErasureRequest:
       required:
       - subjectType
@@ -15900,7 +16470,8 @@ components:
         totalIdentities:
           type: integer
           description: "Total number of identity rows included (users and identity\
-            \ entities, in any namespace)."
+            \ entities, in any namespace). For a subject export, the person's own\
+            \ identity row."
           format: int64
           example: 97
         exportId:
@@ -15923,14 +16494,18 @@ components:
           description: "True when an independent check accounted for every row created\
             \ before the export started: each was exported, or was deleted while the\
             \ export ran. Rows created in the 10 seconds before it, or later, are\
-            \ not checked. False when some rows could not be checked."
+            \ not checked. False when some rows could not be checked. Always false\
+            \ for a subject export: the independent check covers whole contexts, not\
+            \ one person's rows."
           example: true
         incompleteReasons:
           type: array
           description: "Why the export is not complete, when it is not: `rows_withheld`\
             \ (a row whose schema, or an agent version whose agent, is unavailable),\
-            \ `payloads_not_hydrated`, `files_unreadable`, `walk_probe_found_missed_rows`\
-            \ or `walk_probe_found_unclassified_model`. `manifest.json` has the details."
+            \ `payloads_not_hydrated`, `files_unreadable`, `walk_probe_found_missed_rows`,\
+            \ `walk_probe_found_unclassified_model` or, for a subject export, `subject_removed`\
+            \ (the person was erased or deleted before the export finished). `manifest.json`\
+            \ has the details."
           items:
             type: string
             example: files_unreadable
@@ -16087,9 +16662,8 @@ components:
           description: "What to export. `tenant` (the default) exports the data of\
             \ the API key's environment (live or test): every context in it and its\
             \ tenant-wide rows, or only the contexts listed in `contextScope`. `subject`\
-            \ (a single end-subject's data, for example to answer a one-person access\
-            \ request) is not available yet and will be supported in a later release;\
-            \ until then it answers 501."
+            \ exports one person's data, for example to answer an access request:\
+            \ the person named by `subjectType` and `subjectId` or `externalId`."
           example: tenant
           default: tenant
           enum:
@@ -16118,9 +16692,10 @@ components:
           description: "The contexts to export. Omit it to export every context in\
             \ the API key's environment and its tenant-wide data (users, namespaces,\
             \ identity providers). With a list, only those contexts are exported (a\
-            \ context export). Each context is reported separately in the manifest;\
-            \ every id must name one of your contexts. An empty list, or a list of\
-            \ more than 100 contexts, is refused with 400."
+            \ context export, or for `scope: subject`, the person's data in those\
+            \ contexts). Each context is reported separately in the manifest; every\
+            \ id must name one of your contexts. An empty list, or a list of more\
+            \ than 100 contexts, is refused with 400."
           items:
             type: string
             example: ctx_marketing
@@ -16689,17 +17264,19 @@ components:
           type: string
           description: "Opt-in domain-capture proof of issuer control. When set, this\
             \ registration's (issuer, audience) uniqueness is scoped to this specific\
-            \ domain rather than the bare pair, so a registration for a domain you\
-            \ can prove you own is never blocked by an unrelated existing registration\
-            \ on the same (issuer, audience) pair. REQUIRES a VERIFIED domain for\
-            \ your account, proven in the developer portal by your account owner (POST\
-            \ /developer/domains, then /verify — not reachable with an API key; the\
-            \ owner verifies the domain once, then this field references it by name)\
-            \ — registration is refused with 400 if the domain isn't already verified.\
-            \ At token-exchange time, this issuer's tokens are matched only when they\
-            \ carry an `hd` claim equal to this domain (the OIDC hosted-domain convention\
-            \ — Google emits this natively for Workspace/Cloud-org accounts; other\
-            \ IdPs need a claims-mapping rule configured to emit a claim literally\
+            \ domain rather than the bare pair. It yields to another account's active\
+            \ registration of the same (issuer, audience) that has no `restrictedToDomain`\
+            \ and was approved, or verified on 0.53.0 or later: registering it is\
+            \ refused with 400 while one exists, and it receives sign-ins only while\
+            \ its domain is VERIFIED for your account. REQUIRES a VERIFIED domain\
+            \ for your account, proven in the developer portal by your account owner\
+            \ (POST /developer/domains, then /verify — not reachable with an API key;\
+            \ the owner verifies the domain once, then this field references it by\
+            \ name) — registration is refused with 400 if the domain isn't already\
+            \ verified. At token-exchange time, this issuer's tokens are matched only\
+            \ when they carry an `hd` claim equal to this domain (the OIDC hosted-domain\
+            \ convention — Google emits this natively for Workspace/Cloud-org accounts;\
+            \ other IdPs need a claims-mapping rule configured to emit a claim literally\
             \ named `hd`). Updatable later via PUT (unlike issuer/jwksUri/audience/contextId)\
             \ — changing it never re-points an already-bound user's trust anchor or\
             \ identity, only future routing eligibility; see `IssuerUpdateRequest.restrictedToDomain`.\
@@ -16774,8 +17351,10 @@ components:
             \ they next need a fresh exchange. A registration in `pending_verification`\
             \ accepts no status change at all (only its own current status echoed\
             \ back is tolerated) — prove control of the issuer with `POST /v1/auth/issuers/{issuerId}/verify`\
-            \ first — and `pending_verification` itself can never be set. Omit to\
-            \ leave unchanged."
+            \ first — and `pending_verification` itself can never be set. Setting\
+            \ status to active on a domain-restricted registration is refused with\
+            \ 400 in the same cases as `restrictedToDomain`, and when its domain is\
+            \ not VERIFIED for your account. Omit to leave unchanged."
           example: suspended
         selfSignupPolicies:
           type: array
@@ -16816,24 +17395,26 @@ components:
         restrictedToDomain:
           type: string
           description: "Safe field — updatable. A NEW non-blank value must already\
-            \ be a VERIFIED domain for your account (same requirement as at registration);\
-            \ an empty string clears this issuer to domain-less (unrestricted), and\
-            \ is refused with 400 unless this registration holds the unrestricted\
-            \ (issuer, audience) pair. A registration holds it if it was registered\
-            \ without a domain and then verified (it keeps it if later scoped to a\
-            \ domain); a registration created scoped to a domain never holds it, and\
-            \ neither does an older registration that predates pair claims. To get\
-            \ an unrestricted issuer in that case, delete the scoped registration,\
-            \ register a new issuer without `restrictedToDomain`, and verify it. An\
-            \ app context holds one issuer registration at a time, of any status,\
-            \ so a replacement in the same context is possible only after the delete\
-            \ succeeds. A registration that any user was created or matched through\
-            \ cannot be deleted (409): register the replacement under a different\
-            \ app context, which does not carry over the old context's users, roles\
-            \ or access profiles. A registration awaiting verification cannot be re-scoped.\
-            \ Omit to leave unchanged. See `IssuerRequest.restrictedToDomain` for\
-            \ the full semantics, including why this field is updatable while issuer/jwksUri/audience/contextId\
-            \ are not."
+            \ be a VERIFIED domain for your account (same requirement as at registration),\
+            \ and is refused with 400 while another account's active registration\
+            \ of the same (issuer, audience) without `restrictedToDomain` was approved,\
+            \ or verified on 0.53.0 or later; an empty string clears this issuer to\
+            \ domain-less (unrestricted), and is refused with 400 unless this registration\
+            \ holds the unrestricted (issuer, audience) pair. A registration holds\
+            \ it if it was registered without a domain and then verified (it keeps\
+            \ it if later scoped to a domain); a registration created scoped to a\
+            \ domain never holds it, and neither does an older registration that predates\
+            \ pair claims. To get an unrestricted issuer in that case, delete the\
+            \ scoped registration, register a new issuer without `restrictedToDomain`,\
+            \ and verify it. An app context holds one issuer registration at a time,\
+            \ of any status, so a replacement in the same context is possible only\
+            \ after the delete succeeds. A registration that any user was created\
+            \ or matched through cannot be deleted (409): register the replacement\
+            \ under a different app context, which does not carry over the old context's\
+            \ users, roles or access profiles. A registration awaiting verification\
+            \ cannot be re-scoped. Omit to leave unchanged. See `IssuerRequest.restrictedToDomain`\
+            \ for the full semantics, including why this field is updatable while\
+            \ issuer/jwksUri/audience/contextId are not."
           example: acmecorp.com
       description: "Partial-update request body for a registered issuer. Fields omitted\
         \ from the body are left unchanged. `issuer`/`jwksUri`/`audience`/`contextId`\
@@ -18910,6 +19491,8 @@ components:
             \ view changes. Ignored on requests."
           format: int64
           readOnly: true
+        windowState:
+          $ref: "#/components/schemas/PublicViewWindowStateDef"
         ownedBy:
           type: array
           description: "Ownership dimensions that own each record: `userId` or `scope:<namespace>`\
@@ -19006,6 +19589,34 @@ components:
             \ shows when its cached copy expires."
           example: false
       description: Public access for a record type.
+    PublicViewWindowStateDef:
+      type: object
+      properties:
+        status:
+          type: string
+          description: "`ready`: a public search can take `publishedAfter` and `publishedBefore`.\
+            \ `preparing`: the type's existing records are being re-indexed with their\
+            \ publish time in the background; until it finishes such a search answers\
+            \ `400` `PUBLIC_SEARCH_WINDOW_NOT_READY`. `unavailable`: it is not being\
+            \ prepared now; saving the schema starts the preparation again, and one\
+            \ stopped at the account's monthly credit limit (`stoppedAtLimit`) also\
+            \ continues when the next billing period starts."
+          example: ready
+          enum:
+          - ready
+          - preparing
+          - unavailable
+        stoppedAtLimit:
+          type: boolean
+          description: "`true` when the status is `unavailable` because re-indexing\
+            \ stopped at the account's monthly credit limit (or, with overages on,\
+            \ at the limit the overage budget sets). It continues when the next billing\
+            \ period starts, or sooner when the schema is saved once there is room\
+            \ under the limit. Absent otherwise."
+          example: true
+      description: "Read-only: whether a public search of the type can be bounded\
+        \ by publish time."
+      readOnly: true
     PublishWhenDef:
       type: object
       properties:
@@ -20262,16 +20873,19 @@ components:
             \ with other operators. Numbers and booleans are matched by type, so the\
             \ field must have been ingested under a typed schema; dates may be sent\
             \ as ISO 8601 strings or epoch milliseconds. Unknown operators, non-scalar\
-            \ operands, and malformed field names are rejected with a 400. A field\
-            \ of type `geo` takes the `$near` operator: `{\"location\":{\"$near\"\
-            :{\"lat\":47.6062,\"lon\":-122.3321,\"radiusMeters\":5000}}}` keeps only\
-            \ content whose location is within `radiusMeters` (1 to 2,000,000) of\
-            \ the point, measured as great-circle distance on a sphere, inclusive.\
-            \ `$near` must be the only operator in its map, and at most one `$near`\
-            \ is allowed per request. Each result then carries `distanceMeters`. With\
-            \ a query and no `sortBy`, results keep their relevance order. Without\
-            \ `typeName`, a `$near` on a field that is not of type `geo` matches nothing:\
-            \ the result is empty, not an error. With `typeName`, a `$near` on a field\
+            \ operands, and malformed field names are rejected with a 400, and so\
+            \ is a string bound of `$gt`, `$gte`, `$lt` or `$lte` that is empty or\
+            \ blank, holds a `*`, a control character such as a line break, or whitespace\
+            \ other than a plain space, or is the word `TO` in any case. A field of\
+            \ type `geo` takes the `$near` operator: `{\"location\":{\"$near\":{\"\
+            lat\":47.6062,\"lon\":-122.3321,\"radiusMeters\":5000}}}` keeps only content\
+            \ whose location is within `radiusMeters` (1 to 2,000,000) of the point,\
+            \ measured as great-circle distance on a sphere, inclusive. `$near` must\
+            \ be the only operator in its map, and at most one `$near` is allowed\
+            \ per request. Each result then carries `distanceMeters`. With a query\
+            \ and no `sortBy`, results keep their relevance order. Without `typeName`,\
+            \ a `$near` on a field that is not of type `geo` matches nothing: the\
+            \ result is empty, not an error. With `typeName`, a `$near` on a field\
             \ that no schema of that type declares as `geo` is a `400`. This check\
             \ does not apply to a key that reaches every app context: that key gets\
             \ an empty result. In place of `lat` and `lon`, `$near` may name an `address`\
@@ -21201,7 +21815,8 @@ components:
             \ 0.1 m, from the search centre (rounded to 3 decimal places) to the record's\
             \ public location. Where `geoPrecision` gives that location a cell size,\
             \ the distance is to the public cell centre, not to the real location,\
-            \ and the radius is applied to the cell centre too."
+            \ and the radius is applied to the cell centre too. Absent on a record\
+            \ with no location, which a search with `unlocated=include` keeps."
           format: double
           example: 1234.5
       description: "A public record: its public identifier, its type and its public\
