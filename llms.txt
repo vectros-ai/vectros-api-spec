@@ -1,7 +1,7 @@
-# Vectros API — Integration Context
+# Vectros API: Integration Context
 
 Vectros is the secure data, document, search, and AI back-end that developers
-build apps on — a typed data store, a document pipeline, hybrid search,
+build apps on: a typed data store, a document pipeline, hybrid search,
 citation-grounded retrieval, multi-tenant isolation, least-privilege access
 control, and tamper-evident audit history, behind one coherent API. The same
 typed model is reachable both app-natively (typed SDKs for TypeScript, Python, and
@@ -10,8 +10,9 @@ MCP server), with a CLI for provisioning.
 
 The current surface spans: Documents and structured Records (with schema-defined
 indexing, lookup/range queries, and folders), hybrid Search (BM25 + vector, RRF
-fusion), grounded inference (chat, RAG, document-ask, model catalog), the
-Scripts and trigger rules, webhooks, stored agents and runs, end-subject erasure, the Identity plane (users, plus identity entities in any namespace — `org` and
+fusion), grounded inference (chat, RAG, document-ask, model catalog), scripts
+and trigger rules, webhooks, stored agents and runs, hosted MCP connectors, record counts and aggregates,
+end-subject erasure, data export, the identity plane (users, plus identity entities in any namespace: `org` and
 `client` are reserved names, and you register any namespace before use), isolation
 with scoped keys and app-contexts, read-access logging, public records and search
 with publishable keys, atomic increments, script-only write fences, outbound HTTP
@@ -21,24 +22,25 @@ from scripts to approved destinations, geo search, and billing/usage reporting.
 
 Most integrations should NOT hand-roll HTTP. Reach for a client:
 
-- **SDKs (`@vectros-ai/sdk` for TypeScript, plus Python and Java)** — the typed,
+- **SDKs (`@vectros-ai/sdk` for TypeScript, plus Python and Java)**: the typed,
   recommended path for application code. All three are generated from the same spec
   that drives the API, so method names and types match it exactly. For TypeScript:
   `npm install @vectros-ai/sdk`, construct one client with a token and environment,
   then call sub-clients grouped by area (`records`, `schemas`, `documents`,
-  `folders`, `search`, `inference`, `identity`, `auth`, `scripts`, `triggers`, `agents`).
-- **CLI (`@vectros-ai/cli`, `vectros`)** — provision from a terminal or CI:
+  `folders`, `search`, `inference`, `identity`, `auth`, `scripts`, `triggers`, `agents`,
+  `connectors`, `public`, `compliance`).
+- **CLI (`@vectros-ai/cli`, `vectros`)**: provision from a terminal or CI:
   blueprints, app-contexts, identities, scoped keys, stored agents, and a one-command MCP
-  credential bootstrap (`npx -y @vectros-ai/cli bootstrap`). No code, no handling
+  credential bootstrap (`npx -y @vectros-ai/cli bootstrap --tenant live`). No code, no handling
   your root key directly.
-- **MCP server (`@vectros-ai/mcp-server`)** — see below.
+- **MCP server (`@vectros-ai/mcp-server`)**: see below.
 
-## MCP server — call Vectros as native agent tools
+## MCP server: call Vectros as native agent tools
 
 Vectros ships an official **Model Context Protocol** server
 (`@vectros-ai/mcp-server`) that exposes the data plane to MCP-aware agents
 (Claude Desktop, Cursor, Cline, Continue, VS Code, hosted platforms) as callable
-tools — search, records, documents, folders, grounded inference, and runs of your stored agents — with no
+tools (search, records, documents, folders, grounded inference, and runs of your stored agents) with no
 custom integration code. Drop one entry into the agent's MCP config:
 
 ```json
@@ -54,10 +56,14 @@ custom integration code. Drop one entry into the agent's MCP config:
 ```
 
 It is a thin shim over the SDK: tenant isolation and scope enforcement hold
-exactly as on the API — running the server does not expand a credential's reach.
-The 26 tools are data-plane tools (running an agent needs agent runs switched on by an account owner); the server itself makes no call to the web. A stored agent you run through it can fetch a public web page when its definition lists web fetch, and web fetch needs an account owner to switch it on. Use a scoped
+exactly as on the API: running the server does not expand a credential's reach.
+The 27 tools are data-plane tools (running an agent needs agent runs switched on by an account owner); the server itself makes no call to the web. A stored agent you run through it can search the web when its definition lists web search, and fetch a public web page when its definition lists web fetch, which also needs an account owner to switch it on. Use a scoped
 permanent key (`ssk_*`) for desktop installs; the CLI `bootstrap` mints one and
 merges the config for you. Full details: https://docs.vectros.ai/guides/clients/mcp/
+
+To let your app's own users connect an MCP client with nothing to install, create a hosted connector for the
+app context (`POST /v1/connectors`, Pro plan and above): each user signs in through your identity provider and
+reaches only what their own role allows.
 
 ## Base URL & Auth
 
@@ -74,18 +80,20 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
 ## Core Architecture & Execution Rules
 
 1. **The Ingestion Split (Documents vs. Records):**
-   - Unstructured data (PDFs, raw text): `POST /v1/documents`
+   - Unstructured data: `POST /v1/documents` for raw text; for a file (PDF, Office, image),
+     `POST /v1/documents/upload` (rule 2)
    - Structured JSON data: define shape with `POST /v1/schemas`, then store and
      index with `POST /v1/records`
    - Numeric range (64-bit): every JSON number in a payload or search body must fall
      within the signed 64-bit integer range; an out-of-range number is rejected with
      `400`. Send large whole-number identifiers (account ids, external keys) as STRINGS,
-     not numbers — a string field stores them exactly and supports exact-match lookup.
+     not numbers: a string field stores them exactly and supports exact-match lookup.
 
-2. **The File Upload Handshake (CRITICAL — never skip this):**
+2. **The File Upload Handshake (CRITICAL: never skip this):**
    - Files are NOT sent as multipart/form-data to the API.
-   - Step 1: `POST /v1/documents/upload` with `fileName`, `fileType` and `size` (the file's exact length in bytes, at least 1;
-     required: without it the request is a `400` `SIZE_REQUIRED`), and optionally `indexMode` → get `uploadUrl`
+   - Step 1: `POST /v1/documents/upload` with `fileName`, `fileType` and `size` (the file's exact length in bytes, from 1 to 104,857,600;
+     required: without it the request is a `400` `SIZE_REQUIRED`), and `indexMode` (required unless the document's
+     schema sets a default) → get `uploadUrl`
    - `fileType` is any `type/subtype` media type (optional: inferred from the `fileName` extension when omitted). It does not
      decide extraction: text is extracted only from document formats (text, CSV, Markdown, JSON, YAML, HTML, XML, PDF, RTF, Office, OpenDocument,
      EPUB, e-mail), detected from the file's content. Audio, video, images and archives (zip, rar), and any file over
@@ -133,7 +141,7 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
 5. **The Identity Plane (users + namespaced entities):**
    - Two dimensions: users (`POST /v1/users`) and identity entities
      (`POST /v1/entities/{namespace}`). `org` and `client` are reserved
-     namespace names — so an organization is `POST /v1/entities/org`. There
+     namespace names, so an organization is `POST /v1/entities/org`. There
      are no `/v1/orgs` or `/v1/clients` routes. **Register both explicitly
      before use** (root key or the CLI's bootstrap credential, same shape as registering your own namespace
      below, e.g. `{"namespace":"org","entityBacked":true,"specificityRank":1000}`
@@ -144,7 +152,7 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
      `POST /v1/namespaces` (`{"namespace":"team","entityBacked":true,"specificityRank":10}`,
      root key, or the CLI's bootstrap credential). `specificityRank` is a required, account-unique integer position
      in your specificity order (breaks a tie when a caller holds two scope
-     dimensions at once) — leave headroom (`10`, `20`, `30`, …) between values.
+     dimensions at once); leave headroom (`10`, `20`, `30`, …) between values.
      `entityBacked` defaults to `false`: a namespace registered with
      `entityBacked: false` holds free-string scope values and has no entities
      route, so set it `true` if you want entities. Entity-backed values are then
@@ -160,16 +168,16 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
      read, update, delete, versions, lookup): required for a context-owned
      namespace, rejected for a tenant-wide one.
    - **Idempotency:** both require an `externalId`. POSTing with an existing
-     `externalId` safely returns the existing record — no 409 Conflict on a plain create, safe to
+     `externalId` safely returns the existing record: no 409 Conflict on a plain create, safe to
      retry (an entity create answers `400` "already in use" instead when the credential lacks
-     `entities:r:<namespace>`, since returning the row would be a read). Pass `?upsert=true` on an entity create to overwrite instead — that
+     `entities:r:<namespace>`, since returning the row would be a read). Pass `?upsert=true` on an entity create to overwrite instead; that
      needs `entities:u:<namespace>` in addition to `entities:c:<namespace>`.
 
 6. **Ownership is `scopes`, not `orgId`/`clientId`:**
-   - Records, documents, folders, and schemas carry `scopes` — an array of
+   - Records, documents, folders, and schemas carry `scopes`: an array of
      `<namespace>:<value>` entries (e.g. `["org:<id>"]`), max two. There are no
      `orgId`/`clientId` fields anywhere; sending them is a 400. On an identity
-     entity the same field holds its parents — max two, each in a namespace
+     entity the same field holds its parents: max two, each in a namespace
      DIFFERENT from the entity's own (a parent edge always crosses namespaces).
    - Filter lists with `?scope=<namespace>:<value>` (one per query; pair with
      `?userId=` for both dimensions). In search and the RAG `search` block, use
@@ -177,7 +185,7 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
      several values of one namespace, use `scopeFilters` (up to 50 entries).
    - Bind a credential with `scope:<namespace>` keys in a token's
      `dataScope`/`identity` and in an access profile's `identityOverrides`
-     (e.g. `{"dataScope":{"scope:org":["<id>", null]}}` — the `null` additively
+     (e.g. `{"dataScope":{"scope:org":["<id>", null]}}`; the `null` additively
      grants tenant-level, owner-less rows). Reference the caller's own value
      with `${{ self.scope.<namespace> }}`.
    - Grant access with `entities:<verb>:<namespace>`, mirroring
@@ -195,19 +203,21 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
      `indexFailure` object with a typed `code` (`SOURCE_UNAVAILABLE`,
      `TEXT_INDEX_FAILED`, `EMBEDDING_FAILED`, `INDEXING_FAILED`,
      `VECTOR_LIMIT_EXCEEDED`, `INTERNAL`, `INDEXING_TOO_LARGE`,
-     `INDEXING_DEADLINE_EXCEEDED`). When polling, treat FAILED as terminal —
-     do not wait for INDEXED — and branch on `indexFailure.code`, not on message text.
+     `INDEXING_DEADLINE_EXCEEDED`, `SUBSCRIPTION_LIMIT_EXCEEDED`). When polling, treat FAILED as terminal
+     (do not wait for INDEXED) and branch on `indexFailure.code`, not on message text.
      `SKIPPED` is terminal too: the item has no indexable text, so there is nothing to wait for.
      Semantic and hybrid indexing take at most 1 MiB of text per item.
      `INDEXING_DEADLINE_EXCEEDED` on a `HYBRID` item can leave it findable by
      keyword search for a while, and `LOCATION_NOT_INDEXED` is reported on an
-     item that is otherwise `INDEXED`.
+     item that is otherwise `INDEXED`. `SUBSCRIPTION_LIMIT_EXCEEDED` means an uploaded file was deleted
+     unprocessed because its price did not fit your limit; after a re-upload it appears beside the
+     document's unchanged status, and the earlier version stays in place.
    - Register webhooks to receive `document.indexed`, `document.failed`,
      `record.indexed`, `record.failed` events. The envelope's `data` carries
-     `userId` and `scopes` when present — the same ownership spelling as REST — and,
+     `userId` and `scopes` when present (the same ownership spelling as REST) and,
      on the indexing `.failed` events, the `indexFailure` object described above.
    - Register `trigger.failed` to learn when an async trigger execution failed
-     terminally — the platform has stopped retrying it. It fires once per problem,
+     terminally: the platform has stopped retrying it. It fires once per problem,
      not once per attempt, and a transient failure that succeeds on retry sends
      nothing. The same records are queryable at `GET /v1/trigger-failures`, which
      also clears a record when a later retry succeeds, so treat that endpoint as
@@ -237,12 +247,12 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
    - These endpoints are NOT enveloped: `POST /v1/search` (read `results`),
      `GET /v1/usage` (returns its payload directly), `GET /v1/models` (returns `models` and
      `defaultModel`) and `GET /v1/admin/logs` (returns `entries`). Search paging uses its own
-     `limit` (1–100) plus an explicit `hasMore` boolean on the response — true
+     `limit` (1 to 100) plus an explicit `hasMore` boolean on the response: true
      when more results exist past this page. `totalResults` is an approximate
      matching-pool size, not a reliable paging signal; use `hasMore` instead.
    - A context-confined credential's `GET /v1/usage` sections (`credits`, `search`,
      `documents`, `records`, `history`, `identity`, `inference`, `readAccess`, `execution`,
-     `tenants`) narrow to that context alone — a root key or a cross-context credential
+     `geocoding`, `tenants`, `contexts`) narrow to that context alone; a root key or a cross-context credential
      still sees full-account totals. Two exceptions: `reads.calls.used`/`reads.dataOut.bytes`
      read `0` for a context-confined credential (metered per account, no per-context
      breakdown exists), and `credits.limit` always reflects your whole plan.
@@ -289,7 +299,7 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
      an optional `granted_capabilities` array alongside `allowed_actions` and
      `data_scope`. A capability grants a bounded, cross-context effect the
      `resource:ops` verb grammar cannot express on its own.
-   - Nine names are recognized in this release. `member-lifecycle`: create and
+   - Ten names are recognized. `member-lifecycle`: create and
      remove identities in app contexts the credential can already reach.
      `forensic-read`: read the access log across every context in the tenant
      (adds to, does not replace, the `access-log:r` action). `context-directory-read`:
@@ -297,13 +307,12 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
      profiles) and a principal's cross-context membership, across every
      context. `delegate-mint`: mint a scoped key (`POST /v1/admin/keys/scoped`)
      bound to a principal other than the caller. `delegate-principal-stamp`:
-     let a trigger rule's `principalId` name a principal other than the
-     caller (0.44.0; the same authority `POST /v1/records` and every other
-     create-path ownership stamp already requires to stamp a `userId` other
-     than your own). `trigger-control-plane-grant`: let a trigger rule's grant
+     stamp a `userId` other than your own when creating a record or another item
+     that carries an owner (the clause's `data_scope` must also admit that
+     `userId`), or name another principal in a trigger rule's `principalId`. `trigger-control-plane-grant`: let a trigger rule's grant
      name a control-plane resource (`keys`, `profiles`, `users`,
-     `app-contexts`, `access-log`, `scripts`, any op) or the bare wildcard `*`
-     (0.44.0 — a trigger's grant executes unattended on every matching write,
+     `app-contexts`, `access-log`, `scripts`, `agents`, `public-keys`, any op) or the bare
+     wildcard `*` (a trigger's grant executes unattended on every matching write,
      for as long as the rule exists). `public-publish`: set, change or remove a
      schema's `publicView`, or add a field to a public record type. `script-egress-declare`: Required to declare,
      in a pushed script version's `optInOperations`, the operation this
@@ -312,6 +321,8 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
      self-signup policy creates a profile, checked at that moment rather than
      continuously.
      `write-policy-declare`: widen or remove a record type's write fence (`writePolicy`), or create or change a trigger rule or agent a fence admits; refused at self-signup.
+     `mcp-connect`: sign in through a hosted MCP connector of the credential's own app context; a
+     member whose role lacks it is refused at sign-in.
    - The list is closed and versioned with the API. An absent or empty array
      grants nothing (silence, not a wildcard). An unrecognized name denies the
      WHOLE clause, including its `allowed_actions`, rather than being dropped.
@@ -325,15 +336,16 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
   returns nothing, not everything.
 - Sensitive fields are removed from version history at write time, kept out of the search
   index, and masked on read unless a caller is explicitly scoped to reveal them.
-- Per-tenant hard-delete is a first-class operation.
+- Deleting an app context and its data is an API operation
+  (`DELETE /v1/app-contexts/{contextId}`, root API key).
 - Read-access logging records who read which subject's records, documents, identities, search
   results and AI answers: the caller, the time, the subject and the record, as metadata only, never
   the content. Turn it on per context or per schema (off by default) and query it through the API by
   subject, record, caller or context.
 - **End-subject erasure requests are live.** `POST /v1/erasure-requests` (root API key only; a
   scoped credential gets 403) erases one subject: `subjectType` is `user` or an identity namespace
-  such as `org` or `client`, identified by `subjectId` or `externalId`. Omit `contextScope`, or leave it
-  empty, to sweep every context in the account. A partial `contextScope` erases exactly the listed
+  such as `org` or `client`, identified by `subjectId` or `externalId`. Omit `contextScope` to
+  sweep every context in the account; an empty list or null is refused with 400. A partial `contextScope` erases exactly the listed
   contexts (for a `user`, including its access profiles there) and keeps the subject's identity and every
   unlisted context; the certificate then carries `identityRetained: true`, so send further requests and
   finish with one that has no `contextScope`. The exception is an entity that belongs to a single context
@@ -343,24 +355,28 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
   leaves the subject in place, and the request can be resubmitted (it is idempotent); a failure of the
   last step, removing the subject's own identity history after the identity is deleted, cannot be
   resubmitted, so contact Vectros support.
-- While a request runs, a write that would leave data owned only by that subject is refused with `409` `SUBJECT_ERASURE_IN_PROGRESS`. A scoped key or token whose user is deleted or being erased is refused with `403` within three minutes.
+- While a request runs, a write that would leave data owned only by that subject is refused with `409` `SUBJECT_ERASURE_IN_PROGRESS`. A scoped key or token whose user is being erased is refused with `403`, usually within five minutes of the request and always before any of the user's data is deleted, and stays refused once the user is deleted.
 - It deletes the records, documents, folders and schemas the subject solely owns. A folder the subject
   solely owns that still holds something the erasure does not delete is kept, keeps its name, and is
-  counted as `foldersKeptNotEmpty`; delete it with `DELETE /v1/folders/{id}` once it is empty. Rows shared with
+  counted as `foldersKeptNotEmpty`; delete it with `DELETE /v1/folders/{id}` once it is empty. A record schema the
+  subject solely owns is also kept, unchanged, while something the erasure does not delete still uses it, or when the
+  type has more than 10,000 records, because the check cannot finish then. It still carries the subject's id, and is
+  counted as `schemasKeptInUse`; delete it with `DELETE /v1/schemas/{id}` once nothing uses it. Rows shared with
   another owner are kept and counted as `sharedRowsSkipped` (for a `user`, any row that carries
-  another owner scope is kept). The response's `certificate` member is the result summary, a completion
+  another owner scope is kept), except where the row's schema lists the subject's dimension in `erasedWith`:
+  those records and typed documents are deleted even when they carry another owner. The response's `certificate` member is the result summary, a completion
   report: the contexts swept, per-context counts of records, documents, folders and identity rows deleted,
-  `sharedRowsSkipped`, `foldersKeptNotEmpty`, and `danglingReferences` (schema `reference` fields with a reverse index only,
+  `sharedRowsSkipped`, `foldersKeptNotEmpty`, `schemasKeptInUse`, and `danglingReferences` (schema `reference` fields with a reverse index only,
   counted before the sweep; a count of 0 does not prove nothing references the subject). Treat `sharedRowsSkipped` and the identity-row counts as approximate. Once the request completes, the response also carries `deletionCertificate`: identifiers, times and counts
   only, never the erased content, with a `fingerprint` you can recompute to check that your copy is
-  unchanged. Keep that one as your evidence. The result summary does not report schemas, access profiles,
-  audit purge, the search index, S3 or backups. Read-access log rows, scoped keys and
+  unchanged. Keep that one as your evidence. The result summary does not report deleted schemas, access profiles,
+  audit purge, the search index, stored files or backups. Read-access log rows, scoped keys and
   invitations are not erased.
 - `auditDisposition` governs version history. `retain-redacted` (the default) keeps prior versions
   with only the fields declared sensitive redacted, so personal data in other fields stays in
   history. `purge` removes the version-history rows for any subject type (`user` or an
-  entity-backed namespace), and the larger audit payloads held in the retention-locked audit store for those
-  rows (deleted asynchronously, shortly after the request completes), and ignores your
+  entity-backed namespace) of the rows the request erased, and the larger audit payloads held in the retention-locked audit store for those
+  rows (the request completes only when both are gone), and ignores your
   compliance-retention setting.
 - An erased subject can remain in recovery backups for a bounded window whose contractual ceiling
   is set out in the Business Associate Agreement. Our Business Associate Agreement requires that a
@@ -368,7 +384,8 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
   performed as a documented manual procedure.
 - Erasure is not tenant decommissioning, which is a separate confirm-gated cascade. The data
   export routes (`/v1/admin/export`) export a whole tenant, chosen contexts, or one person's data
-  (`scope: "subject"`).
+  (`scope: "subject"`). An app can also let a signed-in user export their own data (`POST /v1/me/export`), once
+  `allowSelfExport` is on for the app context (off by default).
 
 ## Evaluating Vectros
 
@@ -379,13 +396,13 @@ merges the config for you. Full details: https://docs.vectros.ai/guides/clients/
 ## Documentation & Full Specification
 
 - **No full corpus at this host.** `vectros.ai` serves only this `llms.txt`
-  integration brief — there is **no `https://vectros.ai/llms-full.txt`** (don't
+  integration brief; there is **no `https://vectros.ai/llms-full.txt`** (don't
   request it; it 404s). The full documentation corpus lives on the docs host:
   **https://docs.vectros.ai/llms-full.txt**.
-- **Docs home:** https://docs.vectros.ai/ — concept, how-to, and reference guides,
-  plus a docs index for LLMs at https://docs.vectros.ai/llms.txt and the full
+- **Docs home:** https://docs.vectros.ai/ has the concept, how-to, and reference
+  guides, plus a docs index for LLMs at https://docs.vectros.ai/llms.txt and the full
   corpus at https://docs.vectros.ai/llms-full.txt
-- **Canonical OpenAPI spec:** https://docs.vectros.ai/openapi.yaml — OpenAPI 3.0.
+- **Canonical OpenAPI spec:** https://docs.vectros.ai/openapi.yaml (OpenAPI 3.0).
   Never hallucinate endpoints or fields. Always refer to the spec for exact
   payload structures.
 - **Rendered API reference:** https://docs.vectros.ai/api-reference/
