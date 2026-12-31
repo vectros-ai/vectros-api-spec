@@ -27,13 +27,25 @@ Most integrations should NOT hand-roll HTTP. Reach for a client:
   that drives the API, so method names and types match it exactly. For TypeScript:
   `npm install @vectros-ai/sdk`, construct one client with a token and environment,
   then call sub-clients grouped by area (`records`, `schemas`, `documents`,
-  `folders`, `search`, `inference`, `identity`, `auth`, `scripts`, `triggers`, `agents`,
+  `folders`, `search`, `inference`, `identity`, `auth`, `scripts`, `triggers`, `migrations`, `agents`,
   `connectors`, `public`, `compliance`).
-- **CLI (`@vectros-ai/cli`, `vectros`)**: provision from a terminal or CI:
+- **CLI (`@vectros-ai/cli`, `vectros`)**: provision from a terminal:
   blueprints, app-contexts, identities, scoped keys, stored agents, and a one-command MCP
-  credential bootstrap (`npx -y @vectros-ai/cli bootstrap --tenant live`). No code, no handling
-  your root key directly.
+  credential bootstrap (`npm install -g @vectros-ai/cli`, then `vectros login`, then `vectros bootstrap --tenant live`).
+  No code, no handling your root key directly.
 - **MCP server (`@vectros-ai/mcp-server`)**: see below.
+
+## Building an app that people sign in to
+
+Read https://docs.vectros.ai/guides/web-app.md first. Start from the `web-app` example
+(`npx degit vectros-ai/vectros-examples/web-app my-app`) or, for the back end only,
+`npx -y @vectros-ai/cli blueprint init my-app --template app`.
+
+- The browser calls the API directly with a short-lived `st_*` for each person, which it gets in exchange for a
+  sign-in from the app's own identity provider. Never put an `sk_*` or `ssk_*` key in a web page or a mobile app.
+- Access rules live in the blueprint's `roles`, and the API enforces them. Hiding a button protects nothing.
+- Customers who sign up by themselves share one app context, with one `org` entity each.
+- CLI commands that change something in test or live need `--tenant test` or `--tenant live`. Commands that only read use live unless you pass `--tenant test`.
 
 ## MCP server: call Vectros as native agent tools
 
@@ -96,22 +108,27 @@ reaches only what their own role allows.
      schema sets a default) → get `uploadUrl`
    - `fileType` is any `type/subtype` media type (optional: inferred from the `fileName` extension when omitted). It does not
      decide extraction: text is extracted only from document formats (text, CSV, Markdown, JSON, YAML, HTML, XML, PDF, RTF, Office, OpenDocument,
-     EPUB, e-mail), detected from the file's content. Audio, video, images and archives (zip, rar), and any file over
+     EPUB, e-mail), detected from the file's content. Audio, video, archives (zip, rar), images that are not read with OCR (see below), and any other file over
      51,000,000 bytes, are stored but not read: their `extraction.outcome` is `NOT_EXTRACTED`. Over 51,000,000 bytes, a file
      whose type (`fileType`, or inferred from the extension) is a document format or unrecognized is refused (`400`).
    - Each upload is charged when the file arrives: 0.1 credit, plus 0.02 credit for every started 1,000,000 bytes after the
-     first, except a file stored without being read (over 51,000,000 bytes, or an image, audio or video file in a format
-     recognized from its content), which is 0.1 credit (an image of a public-media type pays the size price). `402` when the price does not fit within the remaining credit limit.
+     first, except a file over 51,000,000 bytes, or an image, audio or video file in a format
+     recognized from its content, which is 0.1 credit (an image of a public-media type pays the size price). `402` when the price does not fit within the remaining credit limit.
+   - With `ocr: "on"`, a scanned PDF, the scanned pages of a PDF that has text on other pages, and a JPEG, PNG or TIFF image
+     are read with OCR at 0.5 credits for each page, blank pages included. Pages with their own text are unaffected and have no
+     OCR charge. The default is `on` for a document that is indexed and keeps its text, and `off` when `indexMode` is `NONE` or
+     `storeText` is `false`; set it on the upload or on the document type. `ocr: "on"` with `storeText: false` is refused
+     (`400`). A JPEG or PNG over 10,485,760 bytes is not read.
    - Step 2: HTTP PUT the raw file bytes directly to `uploadUrl`, sending every header in the response's `requiredHeaders`
      with its exact value (it includes the `Content-Type` the URL was signed for, which is stored with the file and served on
      download). The headers and the length are part of the URL's signature: a PUT without one, with another value, or with a
      body that is not exactly `size` bytes is rejected with `403`.
    - The system indexes automatically after the PUT completes.
-   - A file with no extractable text (an image, a scanned page, a password-protected or unreadable file)
+   - A file with no extractable text (audio, video, an archive, a password-protected or unreadable file)
      is stored and stays downloadable, but has no searchable text: its `indexStatus` is `SKIPPED`
      (`STORED` with `indexMode: NONE`; `INDEXED` on its declared-searchable field values when its schema
      has any) and `extraction.outcome` says why. Extraction keeps up to 1,000,000 characters of a file and
-     reports a longer one as `TRUNCATED`. Branch on `extraction.outcome`, not on `message`.
+     reports a longer one as `TRUNCATED`; once it is `INDEXED`, the document and its search results carry `indexCoverage: PARTIAL`, and the text left out is not found by search. Branch on `extraction.outcome`, not on `message`.
    - `GET /v1/documents/{id}/text` reads a long text in parts: pass `offset` and `limit` (both count
      characters), and read on from `nextOffset` while it is present.
 
@@ -146,12 +163,12 @@ reaches only what their own role allows.
      before use** (root key or the CLI's bootstrap credential, same shape as registering your own namespace
      below, e.g. `{"namespace":"org","entityBacked":true,"specificityRank":1000}`
      and `client` at `specificityRank:2000`); `POST /v1/entities/org`/`client`
-     returns `400` until you do. A one-time step per account; once
+     returns `400` until you do. A one-time step in each tenant, live and test; once
      registered, both work identically to any other namespace.
    - Register your own namespaces (`team`, `project`, …) with
      `POST /v1/namespaces` (`{"namespace":"team","entityBacked":true,"specificityRank":10}`,
-     root key, or the CLI's bootstrap credential). `specificityRank` is a required, account-unique integer position
-     in your specificity order (breaks a tie when a caller holds two scope
+     root key, or the CLI's bootstrap credential). `specificityRank` is a required integer position, unique among the
+     tenant-wide namespaces and those of the same app context, in your specificity order (breaks a tie when a caller holds two scope
      dimensions at once); leave headroom (`10`, `20`, `30`, …) between values.
      `entityBacked` defaults to `false`: a namespace registered with
      `entityBacked: false` holds free-string scope values and has no entities
@@ -205,7 +222,7 @@ reaches only what their own role allows.
      `VECTOR_LIMIT_EXCEEDED`, `INTERNAL`, `INDEXING_TOO_LARGE`,
      `INDEXING_DEADLINE_EXCEEDED`, `SUBSCRIPTION_LIMIT_EXCEEDED`). When polling, treat FAILED as terminal
      (do not wait for INDEXED) and branch on `indexFailure.code`, not on message text.
-     `SKIPPED` is terminal too: the item has no indexable text, so there is nothing to wait for.
+     `SKIPPED` is terminal too: the item has no indexable text, so there is nothing to wait for. After a re-upload, `SKIPPED` with no `extraction` means the new file has not been read yet: keep polling.
      Semantic and hybrid indexing take at most 1 MiB of text per item.
      `INDEXING_DEADLINE_EXCEEDED` on a `HYBRID` item can leave it findable by
      keyword search for a while, and `LOCATION_NOT_INDEXED` is reported on an
@@ -216,6 +233,8 @@ reaches only what their own role allows.
      `record.indexed`, `record.failed` events. The envelope's `data` carries
      `userId` and `scopes` when present (the same ownership spelling as REST) and,
      on the indexing `.failed` events, the `indexFailure` object described above.
+   - A trigger rule runs its script on a record change (`firingSource`) or at set
+     times (`schedule`: a five-field `cron` and a `timezone`).
    - Register `trigger.failed` to learn when an async trigger execution failed
      terminally: the platform has stopped retrying it. It fires once per problem,
      not once per attempt, and a transient failure that succeeds on retry sends
@@ -243,16 +262,22 @@ reaches only what their own role allows.
 8. **Pagination:**
    - List, lookup, and version endpoints return a uniform cursor-paginated
      envelope: `{ data, nextCursor }`. Pass `nextCursor` back as the `startFrom`
-     query param to fetch the next page; `null` means no more pages.
+     query param to fetch the next page; `null` means no more pages. A page can hold fewer items than
+     `limit`, or none, while `nextCursor` is set, so stop only at `null`. An answer can also carry
+     `incompleteResults: true` with `incompleteReasons`: items you can read may then be missing, even
+     when `nextCursor` is `null`.
    - These endpoints are NOT enveloped: `POST /v1/search` (read `results`),
      `GET /v1/usage` (returns its payload directly), `GET /v1/models` (returns `models` and
-     `defaultModel`) and `GET /v1/admin/logs` (returns `entries`). Search paging uses its own
-     `limit` (1 to 100) plus an explicit `hasMore` boolean on the response: true
-     when more results exist past this page. `totalResults` is an approximate
-     matching-pool size, not a reliable paging signal; use `hasMore` instead.
+     `defaultModel`) and `GET /v1/admin/logs` (returns `entries`). Search paging
+     uses its own `limit` (1 to 100) and `offset` (0 to 200), plus an explicit
+     `hasMore` boolean on the response: true when paging can return more results.
+     To page, add the number of results received to `offset`. False does not mean
+     that nothing else matches: to find more, narrow the search with `filters`.
+     `totalResults` is an approximate matching-pool size, not a reliable paging
+     signal; use `hasMore` instead.
    - A context-confined credential's `GET /v1/usage` sections (`credits`, `search`,
      `documents`, `records`, `history`, `identity`, `inference`, `readAccess`, `execution`,
-     `geocoding`, `tenants`, `contexts`) narrow to that context alone; a root key or a cross-context credential
+     `geocoding`, `ocr`, `tenants`, `contexts`) narrow to that context alone; a root key or a cross-context credential
      still sees full-account totals. Two exceptions: `reads.calls.used`/`reads.dataOut.bytes`
      read `0` for a context-confined credential (metered per account, no per-context
      breakdown exists), and `credits.limit` always reflects your whole plan.
@@ -264,7 +289,7 @@ reaches only what their own role allows.
      names it in the body: `limitType` `concurrency`, `limitName` (the same name) and
      `limit` (its value), with no `X-RateLimit-*` headers. A per-minute `429` from the API
      carries `limitType` `rate` and `limit`, as `X-RateLimit-Limit` does.
-   - `execution` reports trigger-script execution time and the surcharge it incurred
+   - `execution` reports script execution time and the surcharge it incurred
      (`executions`, `totalMillis`, `includedMillis`, `billableMillis`, `credits`,
      `creditsMilli`, and the per-execution fee as `chargedExecutions`, `feeCredits` and
      `feeCreditsMilli`), with a matching `credits.breakdown.scriptExecution` category.
@@ -278,6 +303,8 @@ reaches only what their own role allows.
      `VERSION_CONFLICT`: a stale `expectedVersion`, or a write at the same moment even without
      one. Nothing is written; re-read the item and retry. An update of an item deleted a moment
      earlier answers `404`. A `POST /v1/entities/{namespace}?upsert=true` can answer `409` or `404` the same way.
+   - A `DELETE` of a record, document, entity, folder, schema, script or trigger rule that keeps changing
+     while it runs answers `409`: nothing was deleted, so retry.
    - `DELETE /v1/schemas/{id}` answers `409` while records, documents, variants, trigger rules, users or
      entities still use the schema.
    - On `POST /v1/chat`, `POST /v1/rag` and `POST /v1/documents/{id}/ask`: `402` with `errorCode`
@@ -311,8 +338,8 @@ reaches only what their own role allows.
      that carries an owner (the clause's `data_scope` must also admit that
      `userId`), or name another principal in a trigger rule's `principalId`. `trigger-control-plane-grant`: let a trigger rule's grant
      name a control-plane resource (`keys`, `profiles`, `users`,
-     `app-contexts`, `access-log`, `scripts`, `agents`, `public-keys`, any op) or the bare
-     wildcard `*` (a trigger's grant executes unattended on every matching write,
+     `app-contexts`, `access-log`, `scripts`, `agents`, `public-keys`, `migrations`, any op) or the bare
+     wildcard `*` (a trigger's grant executes unattended on every matching write or scheduled time,
      for as long as the rule exists). `public-publish`: set, change or remove a
      schema's `publicView`, or add a field to a public record type. `script-egress-declare`: Required to declare,
      in a pushed script version's `optInOperations`, the operation this
@@ -344,7 +371,8 @@ reaches only what their own role allows.
   subject, record, caller or context.
 - **End-subject erasure requests are live.** `POST /v1/erasure-requests` (root API key only; a
   scoped credential gets 403) erases one subject: `subjectType` is `user` or an identity namespace
-  such as `org` or `client`, identified by `subjectId` or `externalId`. Omit `contextScope` to
+  such as `org` or `client`, identified by `subjectId` or `externalId`. Send an `Idempotency-Key`: nothing lists
+  erasure requests, so without one you cannot find the `requestId` if the answer is lost. Omit `contextScope` to
   sweep every context in the account; an empty list or null is refused with 400. A partial `contextScope` erases exactly the listed
   contexts (for a `user`, including its access profiles there) and keeps the subject's identity and every
   unlisted context; the certificate then carries `identityRetained: true`, so send further requests and
@@ -352,11 +380,11 @@ reaches only what their own role allows.
   (a context-owned namespace): listing that context deletes it, and `identityRetained` is not set. It is asynchronous and
   can take many minutes: poll `GET /v1/erasure-requests/{id}` until `status` is `completed` or
   `failed`. A `failed` request can leave the erasure partial. A failure before the identity is deleted
-  leaves the subject in place, and the request can be resubmitted (it is idempotent); a failure of the
-  last step, removing the subject's own identity history after the identity is deleted, cannot be
+  leaves the subject in place, and the request can be sent again (if you sent an
+  `Idempotency-Key`, use a new one); a failure of the last step, removing the subject's own identity history after the identity is deleted, cannot be
   resubmitted, so contact Vectros support.
 - While a request runs, a write that would leave data owned only by that subject is refused with `409` `SUBJECT_ERASURE_IN_PROGRESS`. A scoped key or token whose user is being erased is refused with `403`, usually within five minutes of the request and always before any of the user's data is deleted, and stays refused once the user is deleted.
-- It deletes the records, documents, folders and schemas the subject solely owns. A folder the subject
+- It deletes the records, documents, folders and schemas the subject solely owns. Each record or document the erasure deletes, and the user or entity itself when it is deleted, is charged like any other delete. Deleting a folder or schema this way is not charged. A folder the subject
   solely owns that still holds something the erasure does not delete is kept, keeps its name, and is
   counted as `foldersKeptNotEmpty`; delete it with `DELETE /v1/folders/{id}` once it is empty. A record schema the
   subject solely owns is also kept, unchanged, while something the erasure does not delete still uses it, or when the
@@ -364,7 +392,15 @@ reaches only what their own role allows.
   counted as `schemasKeptInUse`; delete it with `DELETE /v1/schemas/{id}` once nothing uses it. Rows shared with
   another owner are kept and counted as `sharedRowsSkipped` (for a `user`, any row that carries
   another owner scope is kept), except where the row's schema lists the subject's dimension in `erasedWith`:
-  those records and typed documents are deleted even when they carry another owner. The response's `certificate` member is the result summary, a completion
+  those records and typed documents are deleted even when they carry another owner. `retainedRows: "clearAttribution"` removes the subject as an owner of
+  the kept rows, so credentials that may reach rows without an owner in that dimension can then read
+  them and, if their scope allows, change them; a row whose only other owner is erased or being
+  erased too is left unchanged. Clearing a record or document is charged at the usual write fee for an
+  update. A searchable one is also indexed again at the usual indexing fee. The usual charges also apply
+  to any webhook deliveries and trigger scripts that clearing sets off, and to storing any version history
+  entry it adds. Clearing a folder or schema has no write fee. The default, `keep`, leaves them all unchanged. Choose before
+  you erase: after the subject's identity is deleted, you can no longer send a request to clear these rows. The response's
+  `certificate` member is the result summary, a completion
   report: the contexts swept, per-context counts of records, documents, folders and identity rows deleted,
   `sharedRowsSkipped`, `foldersKeptNotEmpty`, `schemasKeptInUse`, and `danglingReferences` (schema `reference` fields with a reverse index only,
   counted before the sweep; a count of 0 does not prove nothing references the subject). Treat `sharedRowsSkipped` and the identity-row counts as approximate. Once the request completes, the response also carries `deletionCertificate`: identifiers, times and counts

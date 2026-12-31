@@ -40,7 +40,7 @@ Full guides and reference live at **[docs.vectros.ai](https://docs.vectros.ai)**
 This repository is a **read-only mirror** — the spec is generated and published
 automatically on each release, so changes made here directly will be overwritten.
 Please report API issues or documentation feedback at
-[vectros.ai](https://vectros.ai).
+[vectros-feedback](https://github.com/vectros-ai/vectros-feedback/issues/new/choose).
 
 ## License
 
